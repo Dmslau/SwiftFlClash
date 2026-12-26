@@ -8,11 +8,26 @@ import WidgetKit
 final class CorePlugin {
     private static let startTimeout: TimeInterval = 60
     private static let stopTimeout: TimeInterval = 15
+    private static let startAttempts = 3
     private let channel: FlutterMethodChannel
     private let monitor = NWPathMonitor()
     private let installer = CertificateInstaller()
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
+    /// What the status notifications say about the start in flight; a start that fails in under a poll interval
+    /// goes connecting -> disconnected between two reads of `connection.status`, and only the reports see it.
+    private var attempt: Attempt?
+
+    private final class Attempt {
+        let connection: NEVPNConnection
+        var connecting = false
+        var ended = false
+        var error: Error?
+
+        init(_ connection: NEVPNConnection) {
+            self.connection = connection
+        }
+    }
 
     init(messenger: FlutterBinaryMessenger) {
         channel = FlutterMethodChannel(name: "com.follow.clash/ios_core", binaryMessenger: messenger)
@@ -101,7 +116,17 @@ final class CorePlugin {
 
     private func report(_ connection: NEVPNConnection) async {
         let status = connection.status
+        if let attempt, connection === attempt.connection {
+            switch status {
+            case .connecting: attempt.connecting = true
+            case .disconnected where attempt.connecting: attempt.ended = true
+            default: break
+            }
+        }
         let error = status == .disconnected ? await Self.lastError(connection) : nil
+        if let attempt, connection === attempt.connection, status == .disconnected, let error {
+            attempt.error = error
+        }
         Shared.note("app: report \(status.rawValue), error \(error?.localizedDescription ?? "-")")
         channel.invokeMethod("status", arguments: [
             "status": Self.name(status), "error": error?.localizedDescription ?? NSNull(),
@@ -125,49 +150,75 @@ final class CorePlugin {
 
     private func start(options: String?) async throws {
         manager = nil
-        let manager = try await loaded() ?? NETunnelProviderManager()
+        let saved = try await loaded()
+        let manager = saved ?? NETunnelProviderManager()
         if manager.connection.status == .connected { return await OnDemand.resume(manager) }
         let settings = NETunnelProviderProtocol()
         settings.providerBundleIdentifier = Bundle.main.bundleIdentifier! + ".tunnel"
         settings.serverAddress = "SwiftFlClash"
         settings.providerConfiguration = options.map { [TunnelOptions.key: $0] }
-        manager.protocolConfiguration = settings
-        manager.localizedDescription = "SwiftFlClash"
-        manager.isEnabled = true
-        manager.onDemandRules = OnDemand.rules
-        manager.isOnDemandEnabled = false
-        try await manager.saveToPreferences()
-        // A manager saved for the first time starts only after it is loaded again.
-        try await manager.loadFromPreferences()
+        let current = manager.protocolConfiguration as? NETunnelProviderProtocol
+        // Saving the preferences and starting at once is what the VPN daemon tends to refuse; only save when
+        // something actually changed, so the usual start skips that step altogether.
+        let unchanged = saved != nil && manager.isEnabled && !manager.isOnDemandEnabled
+            && manager.localizedDescription == "SwiftFlClash"
+            && current?.providerBundleIdentifier == settings.providerBundleIdentifier
+            && current?.serverAddress == settings.serverAddress
+            && (current?.providerConfiguration?[TunnelOptions.key] as? String) == options
+            && (manager.onDemandRules == nil) == !OnDemand.isWanted
+        if !unchanged {
+            manager.protocolConfiguration = settings
+            manager.localizedDescription = "SwiftFlClash"
+            manager.isEnabled = true
+            manager.onDemandRules = OnDemand.rules
+            manager.isOnDemandEnabled = false
+            try await manager.saveToPreferences()
+            // A manager saved for the first time starts only after it is loaded again.
+            try await manager.loadFromPreferences()
+        }
         self.manager = manager
         Shared.clearNote()
         Shared.clearSession()
         Shared.note("app: starting, options \(options?.count ?? -1) chars")
-        try manager.connection.startVPNTunnel()
-        for attempt in 1...2 {
-            let outcome = await awaitStart(manager)
-            switch outcome {
-            case .connected:
-                return await OnDemand.resume(manager)
-            case .stopped(let error):
-                throw error ?? CoreError("the tunnel ended while starting" + Self.note())
-            case .timedOut:
-                Shared.note("app: start attempt \(attempt) timed out")
-                manager.connection.stopVPNTunnel()
-                guard attempt == 1 else {
-                    throw CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
+        // The VPN daemon can refuse the first start after the preferences were saved ("internal error"), or leave
+        // it sitting in connecting while the provider never comes up; a fresh start, a moment later, gets through.
+        // So an attempt that fails early is retried at once instead of being waited on until the timeout.
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        var failure: Error?
+        let connection = manager.connection
+        for tries in 1...Self.startAttempts {
+            let state = Attempt(connection)
+            attempt = state
+            let started = Date()
+            do {
+                try connection.startVPNTunnel()
+            } catch {
+                attempt = nil
+                failure = error
+                Shared.note("app: start attempt \(tries) refused, error \(error.localizedDescription)")
+                await Self.settleStop(connection, quiet: 3)
+            } else {
+                let outcome = await awaitStart(state, started)
+                attempt = nil
+                switch outcome {
+                case .connected:
+                    return await OnDemand.resume(manager)
+                case .stopped(let error):
+                    failure = error
+                    Shared.note("app: start attempt \(tries) failed, error \(error?.localizedDescription ?? "-")")
+                    await Self.settleStop(connection, quiet: 3)
+                case .timedOut:
+                    failure = CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
+                    Shared.note("app: start attempt \(tries) timed out")
+                    await Self.settleStop(connection, quiet: Self.stopTimeout)
                 }
-                // The first start after launch can sit in connecting while its provider never comes up; a second
-                // start gets a fresh extension process. Let the last one go first.
-                let quiet = Date().addingTimeInterval(Self.stopTimeout)
-                while Date() < quiet,
-                    manager.connection.status != .disconnected, manager.connection.status != .invalid {
-                    try await Task.sleep(nanoseconds: 100_000_000)
-                }
-                Shared.note("app: retrying the start")
-                try manager.connection.startVPNTunnel()
             }
+            guard tries < Self.startAttempts else { break }
+            Shared.note("app: retrying the start (\(tries + 1) of \(Self.startAttempts))")
+            try? await Task.sleep(nanoseconds: 500_000_000)
         }
+        attempt = nil
+        if let failure { throw CoreError(failure.localizedDescription + Self.note()) }
         throw CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
     }
 
@@ -179,22 +230,32 @@ final class CorePlugin {
 
     /// Waits for the connection to settle. The deadline is "no news" rather than a fixed span: while the tunnel
     /// is still writing its stages it is booting, and a cold boot can take longer than a minute.
-    private func awaitStart(_ manager: NETunnelProviderManager) async -> TunnelStart {
-        var began = false
+    /// A start that never reaches connecting within this long of the call has failed just as surely as one that
+    /// came back to disconnected: the system only stalls without a word like that when the session is refused.
+    private static let connectGrace: TimeInterval = 5
+
+    private func awaitStart(_ state: Attempt, _ started: Date) async -> TunnelStart {
+        let connection = state.connection
         var last: NEVPNStatus = .invalid
         var seen = Shared.diagnostic() ?? ""
         var lastNews = Date()
+        var connecting = false
         while Date() < lastNews.addingTimeInterval(Self.startTimeout) {
             try? await Task.sleep(nanoseconds: 100_000_000)
-            let status = manager.connection.status
+            let status = connection.status
             if status != last {
                 last = status
                 Shared.note("app: status \(status.rawValue)")
             }
+            if status == .connecting || state.connecting { connecting = true }
             switch status {
             case .connected: return .connected
-            case .connecting: began = true
-            case .disconnected where began: return .stopped(await Self.lastError(manager.connection))
+            case .disconnected:
+                if connecting || state.ended || state.connecting
+                    || Date() >= started.addingTimeInterval(Self.connectGrace) {
+                    let reason = state.error ?? (await Self.lastError(connection))
+                    return .stopped(reason)
+                }
             default: break
             }
             let now = Shared.diagnostic() ?? ""
@@ -204,6 +265,16 @@ final class CorePlugin {
             }
         }
         return .timedOut
+    }
+
+    /// Stops a start that went wrong and waits (at most [quiet] seconds) for the system to let it go before the
+    /// next one, since a new start on a connection that is still winding down is refused.
+    private static func settleStop(_ connection: NEVPNConnection, quiet: TimeInterval) async {
+        connection.stopVPNTunnel()
+        let deadline = Date().addingTimeInterval(quiet)
+        while Date() < deadline, connection.status != .disconnected, connection.status != .invalid {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
     }
 
     private func stop() async throws {
