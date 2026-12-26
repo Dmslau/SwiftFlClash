@@ -18,8 +18,8 @@ Files only the fork has, which upstream cannot conflict with:
   restart offered when that changes; edits applied as the app is left; see Settings on iOS.
 - `lib/views/config/ios_always_on.dart`: the switch of Always On; see there.
 - `lib/widgets/app_navigation_dock.dart` and `lib/providers/tab_bar.dart`: the tab bar.
-- `.github/README.md` and its English copy `.github/README_en.md`, which present the fork as SwiftFlClash. GitHub shows
-  the first one instead of the root one. Leave the root READMEs to upstream.
+- The fork's own README is the root `README.md` (it lists what this fork changes against upstream); `.github/README.md`,
+  `.github/README_en.md` and `README_zh_CN.md` were removed because GitHub shows `.github/README.md` over the root one.
 - `.github/workflows/ios.yaml` and `.github/ios_signing.md`: the unsigned IPA for others to sign.
 - `tool/build_ios_core.sh`, `tool/ios_core_manifest.py`, `tool/package_ios.sh`, and the tests in `test/core/ios/`,
   `test/manager/ios_tunnel_manager_test.dart`,
