@@ -101,6 +101,7 @@ final class CorePlugin {
     private func report(_ connection: NEVPNConnection) async {
         let status = connection.status
         let error = status == .disconnected ? await Self.lastError(connection) : nil
+        Shared.note("app: report \(status.rawValue), error \(error?.localizedDescription ?? "-")")
         channel.invokeMethod("status", arguments: [
             "status": Self.name(status), "error": error?.localizedDescription ?? NSNull(),
         ])
@@ -110,7 +111,13 @@ final class CorePlugin {
     private func loaded() async throws -> NETunnelProviderManager? {
         // The simulator has no VPN service to ask.
         #if !targetEnvironment(simulator)
-        if manager == nil { manager = try await NETunnelProviderManager.loadAllFromPreferences().first }
+        if manager == nil {
+            let all = try await NETunnelProviderManager.loadAllFromPreferences()
+            let provider = Bundle.main.bundleIdentifier! + ".tunnel"
+            manager = all.first {
+                ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == provider
+            } ?? all.first
+        }
         #endif
         return manager
     }
@@ -132,12 +139,21 @@ final class CorePlugin {
         // A manager saved for the first time starts only after it is loaded again.
         try await manager.loadFromPreferences()
         self.manager = manager
+        Shared.clearNote()
+        Shared.clearSession()
+        Shared.note("app: starting, options \(options?.count ?? -1) chars")
         try manager.connection.startVPNTunnel()
         var began = false
+        var last: NEVPNStatus = .invalid
         let deadline = Date().addingTimeInterval(Self.startTimeout)
         while Date() < deadline {
             try await Task.sleep(nanoseconds: 100_000_000)
-            switch manager.connection.status {
+            let status = manager.connection.status
+            if status != last {
+                last = status
+                Shared.note("app: status \(status.rawValue)")
+            }
+            switch status {
             case .connected: return await OnDemand.resume(manager)
             case .connecting: began = true
             case .disconnected where began:
@@ -166,23 +182,31 @@ final class CorePlugin {
         guard let session = try await loaded()?.connection as? NETunnelProviderSession else {
             throw CoreError("no tunnel is configured")
         }
+        Shared.note("app: ask '\(message)', status \(session.status.rawValue)")
         let reply: Data? = try await withCheckedThrowingContinuation { continuation in
             do {
                 try session.sendProviderMessage(Data(message.utf8)) { continuation.resume(returning: $0) }
             } catch { continuation.resume(throwing: error) }
         }
-        guard let reply else { throw CoreError(Self.unanswered()) }
-        return try JSONSerialization.jsonObject(with: reply)
+        Shared.note("app: reply \(message) \(reply?.count ?? -1) bytes")
+        if let reply { return try JSONSerialization.jsonObject(with: reply) }
+        // The tunnel leaves its session in the App Group, so a dropped message does not keep the VPN down.
+        if message == Shared.messageSession, let saved = Shared.savedSession() {
+            Shared.note("app: no reply, using the session the tunnel saved")
+            return saved
+        }
+        throw CoreError(Self.unanswered())
     }
 
     /// The tunnel's own account of why it stopped, when it left one.
     private static func unanswered() -> String {
         var reason = "the tunnel did not answer"
         if let note = Shared.diagnostic() {
-            let lines = note.split(separator: "\n").suffix(6).map { line -> String in
+            var lines = note.split(separator: "\n").map { line -> String in
                 let parts = line.split(separator: " ", maxSplits: 1)
                 return parts.count == 2 ? String(parts[1]) : String(line)
             }
+            while lines.count > 1 && lines.joined(separator: " | ").count > 1500 { lines.removeFirst() }
             reason += " [tunnel: " + lines.joined(separator: " | ") + "]"
         }
         return reason

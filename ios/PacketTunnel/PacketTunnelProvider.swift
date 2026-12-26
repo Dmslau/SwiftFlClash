@@ -26,15 +26,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private var encodedOptions: String?
 
     override func startTunnel(options: [String: NSObject]? = nil) async throws {
-        Shared.clearNote()
-        Shared.note("startTunnel: begin")
+        Shared.clearSession()
+        Shared.note("tunnel: startTunnel")
         do {
             try await boot()
             reloadControl()
-            Shared.note("tunnel up, footprint \(flc_footprint())")
+            Shared.note("tunnel: up, footprint \(flc_footprint())")
             log.notice("tunnel up, footprint \(flc_footprint())")
         } catch {
-            Shared.note("start failed: \(error.localizedDescription)")
+            Shared.note("tunnel: start failed: \(error.localizedDescription)")
             log.error("start failed: \(error.localizedDescription, privacy: .public)")
             await shutDown()
             throw error
@@ -51,8 +51,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     }
 
     override func handleAppMessage(_ messageData: Data) async -> Data? {
+        let message = String(decoding: messageData, as: UTF8.self)
+        Shared.note("tunnel: handleAppMessage '\(message)'")
         let reply: [String: Any]
-        switch String(decoding: messageData, as: UTF8.self) {
+        switch message {
         case Shared.messageSession:
             reply = await currentSession()
         case Shared.messageMemory:
@@ -64,10 +66,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         default:
             return nil
         }
+        guard JSONSerialization.isValidJSONObject(reply) else {
+            Shared.note("tunnel: reply \(message) is not JSON: \(reply)")
+            return nil
+        }
         do {
-            return try JSONSerialization.data(withJSONObject: reply)
+            let data = try JSONSerialization.data(withJSONObject: reply)
+            Shared.note("tunnel: reply \(message) \(data.count) bytes")
+            return data
         } catch {
-            Shared.note("reply \(String(decoding: messageData, as: UTF8.self)): \(error.localizedDescription)")
+            Shared.note("tunnel: reply \(message) failed: \(error.localizedDescription)")
             log.error("reply: \(error.localizedDescription, privacy: .public)")
             return nil
         }
@@ -80,17 +88,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         setenv("CONCORD_TSNET_LIB", Self.tailscaleLibrary, 1)
         flc_file_memory(FileManager.default.temporaryDirectory.path)
         try core.open()
-        Shared.note("boot: core opened")
+        Shared.note("tunnel: boot: core opened")
         startPressure()
         try await core.call("core.hello", [
             "protocol": ["min": 1, "max": 1],
             "client": ["name": "flclash-tunnel", "version": "1"],
         ])
         try await core.call("core.init", ["home": try Shared.home().path])
-        Shared.note("boot: core.init done")
+        Shared.note("tunnel: boot: core.init done")
         try await core.call("network.update", ["dnsServers": [resolver.address]])
         let applied = try await core.call("config.apply", ["source": ["replay": [:] as [String: Any]]], timeout: 45)
-        Shared.note("boot: config applied")
+        Shared.note("tunnel: boot: config applied")
         do {
             try await core.watchEvents { [weak self] event in
                 ScriptNotice.post(event)
@@ -100,7 +108,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             log.error("events: \(error.localizedDescription, privacy: .public)")
         }
         try await core.call("engine.start")
-        Shared.note("boot: engine started")
+        Shared.note("tunnel: boot: engine started")
         let options = try readOptions()
         await readCoreIPv6()
         let routed = await Uplink.current()?.routesIPv6 ?? false
@@ -109,11 +117,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             declaresIPv6 = routed && coreIPv6
         }
         try await setTunnelNetworkSettings(networkSettings(options, ipv6: declaresIPv6))
-        Shared.note("boot: settings set")
+        Shared.note("tunnel: boot: settings set")
         try await startTun(options)
-        Shared.note("boot: tun started")
+        Shared.note("tunnel: boot: tun started")
         try listen(digest: applied["digest"] as? String)
-        Shared.note("boot: listening")
+        Shared.note("tunnel: boot: listening")
         startMonitor()
     }
 
@@ -164,8 +172,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         }
         guard code == 0 else { throw CoreError("the Core does not listen: \(code) (\(Self.listenReason(code)))") }
         session = ["path": path, "token": token, "startedAt": Int(Date().timeIntervalSince1970 * 1000)]
-        session["digest"] = digest
-        session["options"] = encodedOptions
+        // Only strings and numbers go into the reply: a wrapped Optional is not JSON, and JSONSerialization raises
+        // on one instead of returning an error.
+        if let digest { session["digest"] = digest }
+        if let encodedOptions { session["options"] = encodedOptions }
+        Shared.writeSession(session)
     }
 
     private static func listenReason(_ code: Int32) -> String {
@@ -184,15 +195,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     /// Without its digest after a listener failed, so that the app applies the profile again: the app's own Core may
     /// have held the port until then.
     private func currentSession() async -> [String: Any] {
-        if session.isEmpty { Shared.note("session asked before listening") }
-        let state = try? await core.call("engine.state", timeout: 5, once: true)["snapshot"] as? [String: Any]
-        let failed = (state?["faults"] as? [Any])?.isEmpty == false
+        Shared.note("tunnel: currentSession, keys \(session.keys.sorted())")
+        var failed = false
+        do {
+            let answer = try await core.call("engine.state", timeout: 5, once: true)
+            Shared.note("tunnel: engine.state answered")
+            let state = answer["snapshot"] as? [String: Any]
+            failed = (state?["faults"] as? [Any])?.isEmpty == false
+        } catch {
+            Shared.note("tunnel: engine.state failed: \(error.localizedDescription)")
+        }
         return failed ? session.filter { $0.key != "digest" } : session
     }
 
     private func shutDown() async {
         monitor?.cancel()
         monitor = nil
+        Shared.clearSession()
         concord_listen_stop()
         // The Core holds the profile's DNS port until another profile, and this process may outlive the tunnel.
         let idle = FileManager.default.temporaryDirectory.appendingPathComponent("idle").path

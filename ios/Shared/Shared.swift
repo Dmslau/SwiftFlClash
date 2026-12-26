@@ -49,6 +49,27 @@ enum Shared {
         try? FileManager.default.removeItem(at: home.appendingPathComponent("tunnel-diagnostic.txt"))
     }
 
+    /// The session the tunnel leaves for the app, in case a provider message goes unanswered.
+    static func savedSession() -> [String: Any]? {
+        guard let home = try? home(),
+            let data = try? Data(contentsOf: home.appendingPathComponent("session.json")),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            json["path"] is String, json["token"] is String
+        else { return nil }
+        return json
+    }
+
+    static func writeSession(_ session: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(session), let home = try? home(),
+            let data = try? JSONSerialization.data(withJSONObject: session) else { return }
+        try? data.write(to: home.appendingPathComponent("session.json"), options: .atomic)
+    }
+
+    static func clearSession() {
+        guard let home = try? home() else { return }
+        try? FileManager.default.removeItem(at: home.appendingPathComponent("session.json"))
+    }
+
     private static func container() throws -> URL {
         let group = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String ?? ""
         var candidates = [group]
