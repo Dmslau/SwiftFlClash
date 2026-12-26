@@ -9,6 +9,7 @@ import 'state.dart';
 
 final iosTunnelOptionsProvider = FutureProvider<String>((ref) async {
   final options = await ref.watch(vpnOptionsProvider.future);
+  final reflect = await ref.watch(iosReflectProvider.future);
   final (:mtu, :congestionController, :routeAddress) = (
     mtu: options.mtu,
     congestionController: options.congestionController,
@@ -19,11 +20,28 @@ final iosTunnelOptionsProvider = FutureProvider<String>((ref) async {
       mtu: mtu,
       congestionController: congestionController,
       routeAddress: routeAddress,
+      reflect: reflect,
     ),
   );
 });
 
 final iosTunnelProvider = Provider<IosTunnel?>((_) => iosTunnel);
+
+/// Loon's `[IP Rewrite] 10.7.0.1 = reflect`: apps reach services listening on the phone itself.
+final iosReflectProvider = AsyncNotifierProvider<IosReflect, bool>(
+  IosReflect.new,
+);
+
+class IosReflect extends AsyncNotifier<bool> {
+  @override
+  Future<bool> build() async =>
+      await ref.watch(iosTunnelProvider)?.reflect() ?? true;
+
+  Future<void> set(bool value) async {
+    await ref.read(iosTunnelProvider)?.setReflect(value);
+    state = AsyncData(value);
+  }
+}
 
 final iosAlwaysOnProvider = AsyncNotifierProvider<IosAlwaysOn, bool>(
   IosAlwaysOn.new,

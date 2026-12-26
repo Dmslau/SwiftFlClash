@@ -89,8 +89,10 @@ class IosTunnel {
 
   Future<void> stop() => _call('stop');
 
-  /// The tunnel's own account of the last start, left in the App Group.
-  Future<String> diagnostic() => _call('diagnostic');
+  /// Whether apps reach `10.7.0.1` through the tunnel, turned round to the local stack.
+  Future<bool> reflect() => _call('reflect');
+
+  Future<void> setReflect(bool value) => _call('setReflect', value);
 
   /// Whether the system starts a tunnel again that ended by itself.
   Future<bool> alwaysOn() => _call('alwaysOn');

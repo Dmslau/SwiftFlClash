@@ -51,9 +51,10 @@ final class CorePlugin {
             guard let certificate = arguments as? FlutterStandardTypedData else { throw CoreError("no certificate") }
             try await installer.open(certificate.data)
         case "status": return Self.name(try await loaded()?.connection.status ?? .invalid)
-        case "diagnostic": return Shared.diagnostic() ?? ""
         case "start": try await start(options: arguments as? String)
         case "stop": try await stop()
+        case "reflect": return Loopback.isWanted
+        case "setReflect": Loopback.want(arguments as? Bool ?? true)
         case "alwaysOn": return OnDemand.isWanted
         case "setAlwaysOn":
             manager = nil
@@ -127,7 +128,6 @@ final class CorePlugin {
         if let attempt = attempt, connection === attempt.connection, status == .disconnected, let error = error {
             attempt.error = error
         }
-        Shared.note("app: report \(status.rawValue), error \(error?.localizedDescription ?? "-")")
         channel.invokeMethod("status", arguments: [
             "status": Self.name(status), "error": error?.localizedDescription ?? NSNull(),
         ])
@@ -177,9 +177,7 @@ final class CorePlugin {
             try await manager.loadFromPreferences()
         }
         self.manager = manager
-        Shared.clearNote()
         Shared.clearSession()
-        Shared.note("app: starting, options \(options?.count ?? -1) chars")
         // The VPN daemon can refuse the first start after the preferences were saved ("internal error"), or leave
         // it sitting in connecting while the provider never comes up; a fresh start, a moment later, gets through.
         // So an attempt that fails early is retried at once instead of being waited on until the timeout.
@@ -198,7 +196,6 @@ final class CorePlugin {
                 running = false
                 attempt = nil
                 failure = error
-                Shared.note("app: start attempt \(tries) refused, error \(error.localizedDescription)")
                 await Self.settleStop(connection, quiet: 3)
             }
             if running {
@@ -209,21 +206,18 @@ final class CorePlugin {
                     return await OnDemand.resume(manager)
                 case .stopped(let error):
                     failure = error
-                    Shared.note("app: start attempt \(tries) failed, error \(error?.localizedDescription ?? "-")")
                     await Self.settleStop(connection, quiet: 3)
                 case .timedOut:
-                    failure = CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
-                    Shared.note("app: start attempt \(tries) timed out")
+                    failure = CoreError("the tunnel did not start in \(Int(Self.startTimeout))s")
                     await Self.settleStop(connection, quiet: Self.stopTimeout)
                 }
             }
             guard tries < Self.startAttempts else { break }
-            Shared.note("app: retrying the start (\(tries + 1) of \(Self.startAttempts))")
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         attempt = nil
-        if let failure { throw CoreError(failure.localizedDescription + Self.note()) }
-        throw CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
+        if let failure { throw CoreError(failure.localizedDescription) }
+        throw CoreError("the tunnel ended while starting")
     }
 
     private enum TunnelStart {
@@ -232,25 +226,18 @@ final class CorePlugin {
         case timedOut
     }
 
-    /// Waits for the connection to settle. The deadline is "no news" rather than a fixed span: while the tunnel
-    /// is still writing its stages it is booting, and a cold boot can take longer than a minute.
     /// A start that never reaches connecting within this long of the call has failed just as surely as one that
     /// came back to disconnected: the system only stalls without a word like that when the session is refused.
     private static let connectGrace: TimeInterval = 5
 
+    /// Waits for the connection to settle, at most [startTimeout] from [started].
     private func awaitStart(_ state: Attempt, _ started: Date) async -> TunnelStart {
         let connection = state.connection
-        var last: NEVPNStatus = .invalid
-        var seen = Shared.diagnostic() ?? ""
-        var lastNews = Date()
+        let deadline = started.addingTimeInterval(Self.startTimeout)
         var connecting = false
-        while Date() < lastNews.addingTimeInterval(Self.startTimeout) {
+        while Date() < deadline {
             try? await Task.sleep(nanoseconds: 100_000_000)
             let status = connection.status
-            if status != last {
-                last = status
-                Shared.note("app: status \(status.rawValue)")
-            }
             if status == .connecting || state.connecting { connecting = true }
             switch status {
             case .connected: return .connected
@@ -262,11 +249,6 @@ final class CorePlugin {
                     return .stopped(reason)
                 }
             default: break
-            }
-            let now = Shared.diagnostic() ?? ""
-            if now != seen {
-                seen = now
-                lastNews = Date()
             }
         }
         return .timedOut
@@ -299,35 +281,21 @@ final class CorePlugin {
         guard let session = try await loaded()?.connection as? NETunnelProviderSession else {
             throw CoreError("no tunnel is configured")
         }
-        Shared.note("app: ask '\(message)', status \(session.status.rawValue)")
         let reply: Data? = try await withCheckedThrowingContinuation { continuation in
             do {
                 try session.sendProviderMessage(Data(message.utf8)) { continuation.resume(returning: $0) }
             } catch { continuation.resume(throwing: error) }
         }
-        Shared.note("app: reply \(message) \(reply?.count ?? -1) bytes")
         if let reply { return try JSONSerialization.jsonObject(with: reply) }
         // The tunnel leaves its session in the App Group, so a dropped message does not keep the VPN down.
         if message == Shared.messageSession, let saved = Shared.savedSession() {
-            Shared.note("app: no reply, using the session the tunnel saved")
             return saved
         }
         throw CoreError(Self.unanswered())
     }
 
-    /// The tunnel's own account of why it stopped, when it left one.
     private static func unanswered() -> String {
-        "the tunnel did not answer" + note()
-    }
-
-    private static func note() -> String {
-        guard let note = Shared.diagnostic() else { return "" }
-        var lines = note.split(separator: "\n").map { line -> String in
-            let parts = line.split(separator: " ", maxSplits: 1)
-            return parts.count == 2 ? String(parts[1]) : String(line)
-        }
-        while lines.count > 1 && lines.joined(separator: " | ").count > 1500 { lines.removeFirst() }
-        return " [tunnel: " + lines.joined(separator: " | ") + "]"
+        "the tunnel did not answer"
     }
 
     private static func lastError(_ connection: NEVPNConnection) async -> Error? {

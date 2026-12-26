@@ -2888,6 +2888,7 @@ async fn a_service_with_a_capability_it_lacks_answers_unsupported() {
             address: vec![],
             dns: vec![],
             congestion_controller: None,
+            reflect: None,
         })
         .await
         .unwrap_err();
@@ -2916,6 +2917,7 @@ async fn failed_fd_replacements_clear_the_old_tun_fault_in_events_and_new_snapsh
         address: vec![address.to_owned()],
         dns: vec![],
         congestion_controller: None,
+        reflect: None,
     };
     let state = || rig.control.engine_state(EngineStateParams::default());
     for (address, reason) in [
@@ -2967,6 +2969,7 @@ async fn an_inherited_tun_that_cannot_start_tells_the_host_why() {
             address: vec!["nonsense".to_string()],
             dns: vec![],
             congestion_controller: None,
+            reflect: None,
         })
         .await
         .unwrap_err();

@@ -125,6 +125,15 @@ void main() {
     expect(texts, hasLength(AppLocalizations.supportedLocales.length));
   });
 
+  test('every language names and explains the loopback switch', () {
+    final texts = {
+      for (final locale in AppLocalizations.supportedLocales)
+        iosReflect(localizationsOf(locale, isIOS: true)),
+    };
+
+    expect(texts, hasLength(AppLocalizations.supportedLocales.length));
+  });
+
   test(
     'every language says how to install, trust and remove the certificate',
     () {

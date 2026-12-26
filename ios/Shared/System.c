@@ -148,35 +148,3 @@ int32_t flc_entitlement_groups(char *buffer, size_t capacity) {
     return count;
 }
 
-void flc_utun_report(char *buffer, size_t capacity) {
-    if (capacity == 0) return;
-    buffer[0] = 0;
-    struct ctl_info info = {0};
-    strlcpy(info.ctl_name, "com.apple.net.utun_control", sizeof(info.ctl_name));
-    int probe_errno = 0;
-    int probe = socket(PF_SYSTEM, SOCK_DGRAM, SYSPROTO_CONTROL);
-    if (probe >= 0) {
-        if (ioctl(probe, CTLIOCGINFO, &info) != 0) { probe_errno = errno; info.ctl_id = 0; }
-        close(probe);
-    } else {
-        probe_errno = errno;
-    }
-    int open = 0, system_peers = 0, matched = 0;
-    char seen[128] = "";
-    for (int fd = 0; fd <= 1024; fd++) {
-        if (fcntl(fd, F_GETFD) == -1) continue;
-        open++;
-        struct sockaddr_ctl peer = {0};
-        socklen_t len = sizeof(peer);
-        if (getpeername(fd, (struct sockaddr *)&peer, &len) != 0) continue;
-        if (peer.sc_family != AF_SYSTEM) continue;
-        system_peers++;
-        if (info.ctl_id != 0 && peer.sc_id == info.ctl_id) matched++;
-        char id[24];
-        snprintf(id, sizeof(id), "%s%u", strlen(seen) ? "," : "", peer.sc_id);
-        if (strlen(seen) + strlen(id) < sizeof(seen)) strlcat(seen, id, sizeof(seen));
-    }
-    snprintf(buffer, capacity,
-             "open fds %d, AF_SYSTEM peers %d (ids %s), utun ctl id %u, matched %d, probe errno %d",
-             open, system_peers, seen, info.ctl_id, matched, probe_errno);
-}

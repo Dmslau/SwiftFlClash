@@ -50,5 +50,4 @@ void flc_memory_report(char *buffer, size_t capacity);
 /// The App Groups this process's own code signature grants, comma-separated; returns how many.
 int32_t flc_entitlement_groups(char *buffer, size_t capacity);
 /// What flc_utun_fd looked at, for a diagnostic when it finds none.
-void flc_utun_report(char *buffer, size_t capacity);
 #endif

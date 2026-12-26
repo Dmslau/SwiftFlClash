@@ -16,6 +16,7 @@ String encodeTunnelOptions({
   required int mtu,
   required String congestionController,
   required List<String> routeAddress,
+  bool reflect = true,
 }) {
   final included = [
     for (final family in _families)
@@ -30,5 +31,6 @@ String encodeTunnelOptions({
       ...routeAddress,
       ..._systemRoutes,
     ]),
+    'reflect': reflect,
   });
 }

@@ -6,12 +6,17 @@ import 'package:fl_clash/core/ios/tunnel_options.dart';
 import 'package:fl_clash/models/clash_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Map<String, dynamic> _encoded(List<String> routeAddress, {int mtu = 1400}) =>
+Map<String, dynamic> _encoded(
+  List<String> routeAddress, {
+  int mtu = 1400,
+  bool reflect = true,
+}) =>
     jsonDecode(
           encodeTunnelOptions(
             mtu: mtu,
             congestionController: 'bbr',
             routeAddress: routeAddress,
+            reflect: reflect,
           ),
         )
         as Map<String, dynamic>;
@@ -66,6 +71,11 @@ void main() {
     final options = _encoded(const []);
     expect(options['includedRoutes'], isEmpty);
     expect(options['excludedRoutes'], isEmpty);
+  });
+
+  test('the loopback switch is carried to the tunnel', () {
+    expect(_encoded(const [])['reflect'], isTrue);
+    expect(_encoded(const [], reflect: false)['reflect'], isFalse);
   });
 
   test('iOS opens no port only a redirect could reach', () {

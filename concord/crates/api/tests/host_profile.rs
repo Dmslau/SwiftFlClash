@@ -58,6 +58,7 @@ async fn a_host_owned_tun_takes_no_device_name_on_any_platform() {
                 address: vec![],
                 dns: vec![],
                 congestion_controller: None,
+                reflect: None,
             })
             .await
             .unwrap_err();

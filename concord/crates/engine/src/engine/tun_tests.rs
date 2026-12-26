@@ -189,6 +189,7 @@ fn inherited() -> InheritedTun {
         address: vec!["172.19.0.1/30".into()],
         dns: Vec::new(),
         congestion_controller: None,
+        reflect: None,
     }
 }
 

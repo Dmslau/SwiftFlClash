@@ -98,6 +98,44 @@ String iosCertificateTip(AppLocalizations localizations, MitmTrust? trust) {
   };
 }
 
+({String title, String desc}) iosReflect(AppLocalizations localizations) =>
+    switch (localizations) {
+      AppLocalizationsZh() => (
+        title: '回环地址 10.7.0.1',
+        desc: '开启后，App 访问 10.7.0.1 的流量会经 VPN 交换源/目的地址后回注本机协议栈（等同 Loon 的 [IP Rewrite] 10.7.0.1 = reflect），可访问手机本机监听的服务（如 SideStore）。更改后需重启 VPN 生效。',
+      ),
+      AppLocalizationsJa() => (
+        title: 'ループバック 10.7.0.1',
+        desc:
+            'オンにすると、10.7.0.1 宛ての通信は VPN で送信元と宛先を入れ替えて端末のスタックへ戻され（Loon の [IP Rewrite] 10.7.0.1 = reflect と同じ）、端末内で待ち受けているサービス（SideStore など）に届きます。変更後は VPN の再起動が必要です。',
+      ),
+      AppLocalizationsKo() => (
+        title: '루프백 10.7.0.1',
+        desc:
+            '켜면 10.7.0.1로 가는 트래픽이 VPN에서 출발지와 목적지를 바꿔 기기의 스택으로 되돌아가며(Loon의 [IP Rewrite] 10.7.0.1 = reflect와 동일), 기기에서 대기 중인 서비스(SideStore 등)에 접근할 수 있습니다. 변경 후 VPN을 다시 시작해야 합니다.',
+      ),
+      AppLocalizationsRu() => (
+        title: 'Петля 10.7.0.1',
+        desc:
+            'Во включённом виде трафик к 10.7.0.1 меняет в VPN адреса источника и назначения и возвращается в стек устройства (как [IP Rewrite] 10.7.0.1 = reflect в Loon) — так доступны службы, работающие на самом телефоне (например, SideStore). После изменения перезапустите VPN.',
+      ),
+      AppLocalizationsEs() => (
+        title: 'Bucle 10.7.0.1',
+        desc:
+            'Al activarlo, el tráfico hacia 10.7.0.1 intercambia origen y destino en la VPN y vuelve a la pila del dispositivo (como [IP Rewrite] 10.7.0.1 = reflect en Loon), para llegar a servicios que escuchan en el propio teléfono (SideStore, etc.). Reinicia la VPN tras cambiarlo.',
+      ),
+      AppLocalizationsFr() => (
+        title: 'Boucle 10.7.0.1',
+        desc:
+            'Activé, le trafic vers 10.7.0.1 échange source et destination dans le VPN puis revient dans la pile de l’appareil (comme [IP Rewrite] 10.7.0.1 = reflect de Loon), pour joindre les services écoutant sur le téléphone (SideStore, etc.). Redémarrez le VPN après ce changement.',
+      ),
+      _ => (
+        title: 'Loopback 10.7.0.1',
+        desc:
+            'When on, traffic to 10.7.0.1 has its source and destination swapped by the VPN and sent back to the device’s own stack (like [IP Rewrite] 10.7.0.1 = reflect in Loon), reaching services listening on the phone itself (SideStore and the like). Restart the VPN after changing it.',
+      ),
+    };
+
 ({String title, String desc}) iosAlwaysOn(
   AppLocalizations localizations,
 ) => switch (localizations) {

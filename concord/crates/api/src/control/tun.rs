@@ -46,6 +46,7 @@ impl Control {
                                 address: params.address,
                                 dns: params.dns,
                                 congestion_controller: params.congestion_controller,
+                                reflect: params.reflect,
                             },
                         )
                         .await

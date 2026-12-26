@@ -213,8 +213,9 @@ pub(crate) fn vpn_options(
         mtu: tun.mtu.filter(|mtu| *mtu != 0).unwrap_or(DEFAULT_MTU),
         auto_route: false,
         // Apps on the phone reach services on the phone itself through 10.7.0.1 (SideStore and
-        // the like): Loon's `[IP Rewrite] 10.7.0.1 = reflect`, done on the device that hosts it.
-        reflect: if cfg!(target_os = "ios") {
+        // the like): Loon's `[IP Rewrite] 10.7.0.1 = reflect`, done on the device that hosts it;
+        // the host turns it on with `tun.start`'s `reflect`.
+        reflect: if cfg!(target_os = "ios") && tun.reflect.unwrap_or(false) {
             Some(std::net::Ipv4Addr::new(10, 7, 0, 1))
         } else {
             None
@@ -341,6 +342,8 @@ pub struct InheritedTun {
     pub address: Vec<String>,
     pub dns: Vec<String>,
     pub congestion_controller: Option<String>,
+    /// Turn packets addressed to `10.7.0.1` round to the local stack (iOS loopback, Loon's reflect).
+    pub reflect: Option<bool>,
 }
 
 impl Engine {
@@ -479,6 +482,7 @@ mod tests {
             address: vec!["172.19.0.1/30".into(), " fdfe:dcba:9876::1/126".into()],
             dns: vec!["172.19.0.2".into()],
             congestion_controller: Some("bbr".into()),
+            reflect: None,
         };
         let (options, _) = vpn_options(&tun, &ResourceProfile::default()).unwrap();
         assert_eq!(options.mtu, 1480);
@@ -521,6 +525,7 @@ mod tests {
                 address: Vec::new(),
                 dns: Vec::new(),
                 congestion_controller: None,
+                reflect: None,
             };
             let (handed, _) = vpn_options(&tun, &resources).unwrap();
             assert_eq!(handed.limits, limits);
@@ -536,6 +541,7 @@ mod tests {
                 address: vec![address.into()],
                 dns: vec![dns.into()],
                 congestion_controller: None,
+                reflect: None,
             };
             vpn_options(&tun, &ResourceProfile::default()).is_err()
         };
@@ -553,6 +559,7 @@ mod tests {
                 address: Vec::new(),
                 dns: Vec::new(),
                 congestion_controller: None,
+                reflect: None,
             };
             assert_eq!(
                 vpn_options(&tun, &ResourceProfile::default())

@@ -21,34 +21,6 @@ enum Shared {
         return String(cString: buffer).split(separator: ",").map(String.init)
     }
 
-    /// Why the packet tunnel could not start, left where the app can read it.
-    static func diagnostic() -> String? {
-        guard let home = try? home(),
-            let text = try? String(contentsOf: home.appendingPathComponent("tunnel-diagnostic.txt"), encoding: .utf8),
-            !text.isEmpty
-        else { return nil }
-        return text
-    }
-
-    static func note(_ line: String) {
-        guard let home = try? home() else { return }
-        let url = home.appendingPathComponent("tunnel-diagnostic.txt")
-        let entry = "\(String(format: "%.3f", Date().timeIntervalSince1970)) \(line)\n"
-        if let handle = try? FileHandle(forWritingTo: url) {
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: Data(entry.utf8))
-            try? handle.close()
-        } else {
-            try? Data(entry.utf8).write(to: url)
-        }
-        NSLog("[FlClashTunnel] %@", line)
-    }
-
-    static func clearNote() {
-        guard let home = try? home() else { return }
-        try? FileManager.default.removeItem(at: home.appendingPathComponent("tunnel-diagnostic.txt"))
-    }
-
     /// The session the tunnel leaves for the app, in case a provider message goes unanswered.
     static func savedSession() -> [String: Any]? {
         guard let home = try? home(),
@@ -113,6 +85,19 @@ struct TunnelOptions: Decodable {
     let congestionController: String
     let includedRoutes: [String]
     let excludedRoutes: [String]
+    let reflect: Bool?
+
+    /// Loon's `[IP Rewrite] 10.7.0.1 = reflect`; on unless the switch is off or an older build saved no key.
+    var loopback: Bool { reflect ?? true }
+}
+
+/// Whether apps reach services on the phone through `10.7.0.1`, kept in the app's defaults for the settings toggle.
+enum Loopback {
+    private static let key = "reflectLoopback"
+
+    static var isWanted: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    static func want(_ on: Bool) { UserDefaults.standard.set(on, forKey: key) }
 }
 
 struct CoreError: LocalizedError, CustomNSError {

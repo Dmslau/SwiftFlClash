@@ -5682,6 +5682,13 @@
             "string",
             "null"
           ]
+        },
+        "reflect": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Turn packets addressed to `10.7.0.1` round to the local stack (iOS loopback, Loon's reflect)."
         }
       },
       "required": [

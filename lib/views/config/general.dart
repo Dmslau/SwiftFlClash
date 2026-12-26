@@ -7,6 +7,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/views/config/ios_always_on.dart';
+import 'package:fl_clash/views/config/ios_reflect.dart';
 import 'package:fl_clash/views/config/on_demand.dart';
 import 'package:fl_clash/views/config/override.dart';
 import 'package:fl_clash/views/config/user_agents.dart';
@@ -280,9 +281,10 @@ class GeneralView extends ConsumerWidget {
           select: (state) => state.silentLaunch,
           update: (state, value) => state.copyWith(silentLaunch: value),
         ),
-      if (system.isIOS)
-        const IosAlwaysOnItem()
-      else ...[
+      if (system.isIOS) ...[
+        const IosAlwaysOnItem(),
+        const IosReflectItem(),
+      ] else ...[
         _appSettingToggle(
           title: (l) => l.autoRun,
           select: (state) => state.autoRun,
@@ -432,7 +434,10 @@ class GeneralView extends ConsumerWidget {
             title: appLocalizations.startupAndBackground,
             items: _startupItems(appLocalizations),
             footer: system.isIOS
-                ? iosAlwaysOn(appLocalizations).desc
+                ? [
+                    iosAlwaysOn(appLocalizations).desc,
+                    iosReflect(appLocalizations).desc,
+                  ].join('\n')
                 : appLocalizations.autoRunDesc,
           ),
           generateSection(

@@ -49,6 +49,7 @@ class _IosTunnelManagerState extends ConsumerState<IosTunnelManager> {
     _lifecycle = AppLifecycleListener(onStateChange: _finishEdits);
     // Read ahead, or its switch would open as off and then turn on.
     ref.read(iosAlwaysOnProvider);
+    ref.read(iosReflectProvider);
     ref.listenManual(_restartTargetProvider, (previous, next) {
       if (next != null && next != previous) {
         _offerRestart(next);

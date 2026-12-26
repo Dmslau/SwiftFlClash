@@ -393,6 +393,9 @@ dto! {
         pub dns: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub congestion_controller: Option<String>,
+        /// Turn packets addressed to `10.7.0.1` round to the local stack (iOS loopback, Loon's reflect).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reflect: Option<bool>,
     }
 
     pub struct NetworkUpdateParams {
