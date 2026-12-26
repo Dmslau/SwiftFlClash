@@ -143,26 +143,58 @@ final class CorePlugin {
         Shared.clearSession()
         Shared.note("app: starting, options \(options?.count ?? -1) chars")
         try manager.connection.startVPNTunnel()
+        for attempt in 1...2 {
+            let outcome = await awaitStart(manager)
+            switch outcome {
+            case .connected:
+                return await OnDemand.resume(manager)
+            case .stopped(let error):
+                throw error ?? CoreError("the tunnel ended while starting" + Self.note())
+            case .timedOut:
+                Shared.note("app: start attempt \(attempt) timed out")
+                manager.connection.stopVPNTunnel()
+                guard attempt == 1 else {
+                    throw CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
+                }
+                // The first start after launch can sit in connecting while its provider never comes up; a second
+                // start gets a fresh extension process. Let the last one go first.
+                let quiet = Date().addingTimeInterval(Self.stopTimeout)
+                while Date() < quiet,
+                    manager.connection.status != .disconnected, manager.connection.status != .invalid {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                Shared.note("app: retrying the start")
+                try manager.connection.startVPNTunnel()
+            }
+        }
+        throw CoreError("the tunnel did not start in \(Int(Self.startTimeout))s" + Self.note())
+    }
+
+    private enum TunnelStart {
+        case connected
+        case stopped(Error?)
+        case timedOut
+    }
+
+    private func awaitStart(_ manager: NETunnelProviderManager) async -> TunnelStart {
         var began = false
         var last: NEVPNStatus = .invalid
         let deadline = Date().addingTimeInterval(Self.startTimeout)
         while Date() < deadline {
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
             let status = manager.connection.status
             if status != last {
                 last = status
                 Shared.note("app: status \(status.rawValue)")
             }
             switch status {
-            case .connected: return await OnDemand.resume(manager)
+            case .connected: return .connected
             case .connecting: began = true
-            case .disconnected where began:
-                throw await Self.lastError(manager.connection) ?? CoreError("the tunnel ended while starting")
+            case .disconnected where began: return .stopped(await Self.lastError(manager.connection))
             default: break
             }
         }
-        manager.connection.stopVPNTunnel()
-        throw CoreError("the tunnel did not start in \(Int(Self.startTimeout))s")
+        return .timedOut
     }
 
     private func stop() async throws {
@@ -200,16 +232,17 @@ final class CorePlugin {
 
     /// The tunnel's own account of why it stopped, when it left one.
     private static func unanswered() -> String {
-        var reason = "the tunnel did not answer"
-        if let note = Shared.diagnostic() {
-            var lines = note.split(separator: "\n").map { line -> String in
-                let parts = line.split(separator: " ", maxSplits: 1)
-                return parts.count == 2 ? String(parts[1]) : String(line)
-            }
-            while lines.count > 1 && lines.joined(separator: " | ").count > 1500 { lines.removeFirst() }
-            reason += " [tunnel: " + lines.joined(separator: " | ") + "]"
+        "the tunnel did not answer" + note()
+    }
+
+    private static func note() -> String {
+        guard let note = Shared.diagnostic() else { return "" }
+        var lines = note.split(separator: "\n").map { line -> String in
+            let parts = line.split(separator: " ", maxSplits: 1)
+            return parts.count == 2 ? String(parts[1]) : String(line)
         }
-        return reason
+        while lines.count > 1 && lines.joined(separator: " | ").count > 1500 { lines.removeFirst() }
+        return " [tunnel: " + lines.joined(separator: " | ") + "]"
     }
 
     private static func lastError(_ connection: NEVPNConnection) async -> Error? {

@@ -27,6 +27,12 @@ class FixedList<T> {
     _snapshot = null;
   }
 
+  /// Empties the list and returns a new value, so listeners keyed on the revision see the change.
+  FixedList<T> cleared() {
+    clear();
+    return FixedList._(maxLength, _list, _revision + 1);
+  }
+
   FixedList<T> append(T item) {
     add(item);
     return FixedList._(maxLength, _list, _revision + 1);

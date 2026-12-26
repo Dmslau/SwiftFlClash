@@ -1,145 +1,58 @@
-<div align="center">
+# SwiftFlClash（个人修复版）
 
-<img src="assets/images/icon.png" alt="FlClash" width="88">
+本仓库是 [Arispex/FlClash](https://github.com/Arispex/FlClash)（`ios` 分支，即 SwiftFlClash 0.9.7）的个人副本，用于**自行修改并在 GitHub Actions 上编出 unsigned IPA，再由自己的证书重签安装**。
 
-# FlClash
+与原版相比，这里只做了两类事：**修好"用第三方证书重签后 VPN 开不起来 / 偶发启动超时"的问题**，以及**加上排查与日常使用需要的小功能**。App 的界面、内核、bundle id、entitlement、签名配置均未改动，产物仍是未签名 IPA（`*-unsigned.ipa`），需要自行重签。
 
-A multi-platform proxy client based on the Concord core. Simple to use, open source and ad-free.
+---
 
-**English** · [简体中文](README_zh_CN.md)
+## 相对原版仓库修改了哪些内容
 
-[![Release](https://img.shields.io/github/v/release/concord-net/FlClash?style=flat-square&label=release)](https://github.com/concord-net/FlClash/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/concord-net/FlClash/total?style=flat-square&logo=github)](https://github.com/concord-net/FlClash/releases)
-[![License](https://img.shields.io/github/license/concord-net/FlClash?style=flat-square)](LICENSE)
-[![Telegram](https://img.shields.io/badge/Telegram-channel-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/FlClash)
+### 1. iOS 隧道启动与握手修复（核心）
 
-[Website](https://concord-net.github.io/FlClash) · [Download](#download) · [Changelog](CHANGELOG.md) · [Build from source](#build-from-source)
-
-</div>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="snapshots/preview-dark.png">
-    <img alt="FlClash dashboard on a MacBook and a phone" src="snapshots/preview.png" width="92%">
-  </picture>
-</p>
-
-## Features
-
-- **One app for Android, Windows, macOS and Linux**, with x64 and ARM64 builds on the desktop.
-- **Concord core** with rule routing, proxy groups, latency tests, system proxy and TUN mode.
-- **Profiles** from a subscription link or a file, with a built-in editor, override scripts, and custom rules,
-  proxies and proxy groups.
-- **Live views** of connections, requests, DNS queries and logs.
-- **Material You design with Apple-style interaction**: dynamic color, light and dark themes, continuous corners,
-  sheets that snap between heights, and layouts that adapt from phones to desktops, built on the
-  [prism_ui](https://github.com/chen08209/prism_ui) component library.
-- **Backup and restore** through WebDAV or a local file.
-- **Platform touches**: a Quick Settings tile, per-app proxy and Android TV support on Android; a tray menu and
-  global hotkeys on the desktop.
-- **Open source and ad-free**, licensed under GPL-3.0.
-
-## Download
-
-Get the latest build from [GitHub Releases](https://github.com/concord-net/FlClash/releases/latest), or open the
-[website](https://concord-net.github.io/FlClash#download), which picks the right file for your device.
-
-| Platform | Packages | Notes |
+| 位置 | 问题 | 修改 |
 | --- | --- | --- |
-| Android | APK for `arm64` (arm64-v8a), `armv7` (armeabi-v7a) and `amd64` (x86_64) | Most phones use `arm64`. Also on the F-Droid repository below. |
-| Windows 10 and later | Installer (`.exe`) or portable `.zip`, for x64 and ARM64 | Pick ARM64 on Snapdragon and other ARM laptops. |
-| macOS 12 and later | DMG for Apple Silicon and Intel | Also on Homebrew. |
-| Linux | `.deb`, `.rpm` and AppImage, for x64 and ARM64 | See the tray note below. |
+| `ios/PacketTunnel/PacketTunnelProvider.swift` → `listen()` | 回复 `session` 时把可空的 `digest` / `options`（`String?`）塞进 `[String: Any]`，`JSONSerialization.data(withJSONObject:)` 遇到包装过的 Optional 会直接抛出 Objective-C 异常（Swift 的 `try/catch` 接不住），扩展进程当场被杀，App 收到 `nil` 回复后判定"隧道没应答"并把刚建立的 VPN 停掉（日志表现：`vpn:true` → `vpn:false`，`the tunnel did not answer`） | 仅在非 `nil` 时写入 `digest` / `options`，序列化前用 `JSONSerialization.isValidJSONObject` 兜底 |
+| `ios/Host/CorePlugin.swift` → `ask()`、`ios/PacketTunnel/PacketTunnelProvider.swift` → `listen()` | `sendProviderMessage` 的回复偶发丢失时，App 无路可退 | 隧道握手成功后把 session 另存到 App Group 的 `session.json`；App 的 `ask("session")` 收到 `nil` 回复时回退读取该文件 |
+| `ios/Host/CorePlugin.swift` → `loaded()` | 设备上存在多个 VPN 配置时，可能选中不是本 App 的 `.tunnel` 扩展的管理器 | 优先选取 `providerBundleIdentifier == <本 App bundle id>.tunnel` 的 `NETunnelProviderManager` |
+| `ios/Host/CorePlugin.swift` → `start()` | 冷启动后**首次**自动连接偶发卡在 connecting，60 秒后超时（`the tunnel did not start in 60s`），随后自动重试即可成功 | 60 秒超时后先 `stopVPNTunnel()` 并等其回到 disconnected，再自动重试一次 `startVPNTunnel()`；两次都失败才报错 |
 
-<p>
-  <a href="https://chen08209.github.io/FlClash-fdroid-repo/repo?fingerprint=789D6D32668712EF7672F9E58DEEB15FBD6DCEEC5AE7A4371EA72F2AAE8A12FD"><img alt="Get it on F-Droid" src="snapshots/get-it-on-fdroid.svg" height="56"></a>
-  <a href="https://github.com/concord-net/FlClash/releases/latest"><img alt="Get it on GitHub" src="snapshots/get-it-on-github.svg" height="56"></a>
-</p>
+### 2. 隧道诊断信息
 
-**Homebrew**
+- App 侧（`CorePlugin`）与隧道侧（`PacketTunnelProvider`）把关键步骤写入 App Group 容器下的 `tunnel-diagnostic.txt`：`app: starting / status / ask / reply / report`、`tunnel: handleAppMessage … / currentSession / engine.state / reply`、`boot: config applied / engine started / settings set / tun started / listening / tunnel up` 等。
+- 报错 `the tunnel did not answer`、`the tunnel did not start in 60s`、`the tunnel ended while starting` 会把上述诊断的最后若干行（上限 1500 字符）直接拼进错误文本，导出日志或日志页即可看到卡在哪一步。
+- `ios/Shared/Shared.swift` / `System.c`：App Group 候选除了 `containerURL` 之外，补上从进程 entitlement（`SecTaskCopyValueForEntitlement`）读取到的 `application-groups`；`flc_utun_report` 记录 utun 描述符扫描情况；`listen()` 在路径被非 socket 文件占用时会重试。
 
-```bash
-brew tap chen08209/tap
-brew install --cask flclash
-```
+### 3. 日志页新增"清空日志"
 
-**macOS first launch**
+- `lib/views/logs.dart`：日志页右上角菜单在"导出日志"后新增**清空日志**，清空后同时重置选中项与过滤条件（各平台/等级过滤不会残留旧状态）。
+- `lib/providers/app.dart` → `Logs.clear()`、`lib/common/fixed.dart` → `FixedList.cleared()`：清空列表并递增 revision，让日志列表、节流刷新等监听方都能收到变化（原 `clear()` 只清空底层列表，不通知监听者）。
+- `arb/intl_*.arb` 与 `lib/l10n/l10n*.dart`：新增 `clearLogs` 文案，覆盖 en / zh / es / fr / ja / ko / ru 七种语言（本机没有 Flutter 环境，生成文件为手工同步）。
 
-The app is not notarized, so macOS refuses to open it the first time. After dragging it to Applications, run
-`xattr -dr com.apple.quarantine /Applications/FlClash*.app`, or choose Open Anyway under System Settings > Privacy &
-Security. Later updates install from inside the app.
+### 4. 构建与仓库结构
 
-**Linux tray icon**
+- 去掉 git submodule：`concord`（Rust 内核）与 `plugins/prism_ui` 直接作为普通目录入库，Actions 检出时不再需要 `submodules: true`。
+- `.github/workflows/ios.yaml`：`runs-on` 固定为 `macos-latest`；去掉 `concurrency` 分组以便允许并行触发多次构建；自动选取 runner 上最新的 Xcode；版本号仍从 `build.yaml` 的 `env` 读取（Flutter `3.50.3`、Go `1.27.3`）。
+- `.github/workflows/build.yaml`：改为仅 `workflow_dispatch` 手动触发，只保留版本 pin 供 `ios.yaml` 读取。
+- 移除原仓库里与本分支无关的自动工作流（pages 发布、issue 门禁等），只保留 `ios.yaml` 与 `build.yaml`。
 
-The tray icon is a StatusNotifierItem. KDE Plasma, XFCE and most panels show it as is; GNOME needs the
-AppIndicator and KStatusNotifierItem Support extension.
+### 5. 文档
 
-**Unattended desktop**
+- 根目录 `README.md` 改为本文件，用来记录相对原版仓库的修改。
 
-FlClash starts the core only after the disclaimer is accepted. Where nobody can click it, such as a container, set
-`FLCLASH_ACCEPT_DISCLAIMER=1` in the app's environment to accept it on first launch.
+---
 
-## Usage
+## 构建
 
-**Import a profile from a link.** Opening a link in this form imports the subscription into FlClash. The `clashmeta://`
-and `flclash://` schemes work the same way.
+1. 推送到 `main`（`ios.yaml` 监听所有分支的 push，但 `paths-ignore: '**.md'`，只改 Markdown 不会触发构建），或在 Actions 页面手动 **Run workflow** 触发 `ios`。
+2. 产物为 Actions artifact：`SwiftFlClash-ios-unsigned-<commit sha>`，内含 `SwiftFlClash-0.9.7-ios-arm64-unsigned.ipa`。一次完整构建约 20–25 分钟（需编译 Rust 内核）。
+3. 构建完成后用你自己的描述文件/证书重签（步骤见 [.github/ios_signing.md](.github/ios_signing.md)）。
 
-```text
-clash://install-config?url=<URL-encoded subscription link>
-```
+> 提示：GitHub 公开仓库的 `macos-latest` runner 在高峰时会排队。排队超过 30 秒可以取消本次 run 再重新 `workflow_dispatch`，直到状态进入 `in_progress`。
 
-**Automate on Android.** Tasker, MacroDroid and similar apps can start, stop or toggle the proxy by starting an
-activity with one of these actions:
+## 与原版的关系
 
-```text
-com.follow.clash.action.START
-com.follow.clash.action.STOP
-com.follow.clash.action.TOGGLE
-```
-
-From a computer, the same works over adb:
-
-```bash
-adb shell am start -a com.follow.clash.action.TOGGLE
-```
-
-## Build from source
-
-You need [Flutter](https://docs.flutter.dev/get-started/install) 3.50 (release builds use 3.50.3),
-[Go](https://go.dev/dl/) 1.27 and [Rust](https://rustup.rs/) installed through rustup. Each platform builds on its own
-host, except Android, which builds anywhere.
-
-```bash
-git clone --recursive https://github.com/concord-net/FlClash.git
-cd FlClash
-flutter pub get
-dart run tool/package.dart android   # or windows, macos, linux
-```
-
-Packages land in `dist/`. The Go core and the Rust libraries are compiled as part of the Flutter build.
-
-| Platform | Also needed |
-| --- | --- |
-| Android | Android SDK with the NDK. Add `--arch arm64` to build a single ABI. |
-| Windows | GCC (MinGW-w64) for the core and [Inno Setup](https://jrsoftware.org/isinfo.php) 6 for the installer. |
-| macOS | Xcode and Node.js. The script installs `appdmg` through npm. |
-| Linux | Debian or Ubuntu. The script installs the build packages with apt and downloads `appimagetool`. |
-
-Run `dart run tool/package.dart --help` for the remaining options, such as `--targets` to build only some package formats or `--dry-run` to list the files a run would write.
-
-## Support
-
-Starring the repository is the easiest way to support the project. Questions and announcements go to the
-[Telegram channel](https://t.me/FlClash); bugs and feature requests go to
-[GitHub Issues](https://github.com/concord-net/FlClash/issues).
-
-<a href="https://star-history.com/#concord-net/FlClash&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=concord-net/FlClash&type=Date&theme=dark">
-    <img alt="Star history" src="https://api.star-history.com/svg?repos=concord-net/FlClash&type=Date" width="640">
-  </picture>
-</a>
-
-## License
-
-FlClash is released under the [GPL-3.0 license](LICENSE).
+- 原版仓库：<https://github.com/Arispex/FlClash>（`ios` 分支）
+- 上游桌面/安卓版：<https://github.com/concord-net/FlClash>
+- 同步上游时，以原版 `ios` 分支为基准，把本文件列出的修改重新应用一遍即可（主要集中在上面列出的几个文件，冲突面很小）。
+- 本仓库仅用于自行构建与测试，未签署任何证书，也不包含任何授权/破解内容。
