@@ -116,7 +116,7 @@ final class CorePlugin {
 
     private func report(_ connection: NEVPNConnection) async {
         let status = connection.status
-        if let attempt, connection === attempt.connection {
+        if let attempt = attempt, connection === attempt.connection {
             switch status {
             case .connecting: attempt.connecting = true
             case .disconnected where attempt.connecting: attempt.ended = true
@@ -124,7 +124,7 @@ final class CorePlugin {
             }
         }
         let error = status == .disconnected ? await Self.lastError(connection) : nil
-        if let attempt, connection === attempt.connection, status == .disconnected, let error {
+        if let attempt = attempt, connection === attempt.connection, status == .disconnected, let error = error {
             attempt.error = error
         }
         Shared.note("app: report \(status.rawValue), error \(error?.localizedDescription ?? "-")")
@@ -257,7 +257,8 @@ final class CorePlugin {
             case .disconnected:
                 if connecting || state.ended || state.connecting
                     || Date() >= started.addingTimeInterval(Self.connectGrace) {
-                    let reason = state.error ?? (await Self.lastError(connection))
+                    var reason = state.error
+                    if reason == nil { reason = await Self.lastError(connection) }
                     return .stopped(reason)
                 }
             default: break
