@@ -2,7 +2,7 @@
 
 本仓库是 [Arispex/FlClash](https://github.com/Arispex/FlClash)（`ios` 分支，即 SwiftFlClash 0.9.7）的个人副本，用于**自行修改并在 GitHub Actions 上编出 unsigned IPA，再由自己的证书重签安装**。
 
-与原版相比，这里主要做了三类事：**修好"用第三方证书重签后 VPN 开不起来 / 偶发启动超时"的问题**、**加上日常使用需要的小功能**，以及**新增可开关的 `10.7.0.1` 回环（reflect）功能**。App 的界面、内核、bundle id、entitlement、签名配置均未改动，产物仍是未签名 IPA（`*-unsigned.ipa`），需要自行重签。
+与原版相比，这里主要做了两类事：**修好"用第三方证书重签后 VPN 开不起来 / 偶发启动超时"的问题**，以及**新增可开关的 `10.7.0.1` 回环（reflect）功能**。App 的界面、内核、bundle id、entitlement、签名配置均未改动，产物仍是未签名 IPA（`*-unsigned.ipa`），需要自行重签。
 
 ---
 
@@ -17,13 +17,7 @@
 | `ios/Host/CorePlugin.swift` → `loaded()` | 设备上存在多个 VPN 配置时，可能选中不是本 App 的 `.tunnel` 扩展的管理器 | 优先选取 `providerBundleIdentifier == <本 App bundle id>.tunnel` 的 `NETunnelProviderManager` |
 | `ios/Host/CorePlugin.swift` → `start()` / `awaitStart()` / `report()` | 首次启动 VPN 偶发立刻失败（系统报 `VPN会话失败，因为发生了内部错误。`，状态 `connecting → disconnected` 在一次 0.1 秒轮询内就完成了），原逻辑因没看到 `connecting` 而一直等到 60 秒超时才重试，期间界面显示“运行中”但系统 VPN 其实没连上 | ① 最多 3 次尝试，**早失败立即重试**（等约 0.5 秒）：`report()` 状态通知记录本次尝试是否进过 `connecting`、是否回落 `disconnected` 及错误，轮询同时参考该记录，即使状态跳变快于轮询间隔也能立刻发现；`startVPNTunnel()` 同步抛错同样重试；启动后 5 秒仍停在 `disconnected` 也按失败处理；② 配置与上次完全一致时**跳过 `saveToPreferences()`/`loadFromPreferences()`**，启动前留 0.5 秒；③ 每次尝试最多等 60 秒，超时先停掉再重试 |
 
-### 2. 日志页新增"清空日志"
-
-- `lib/views/logs.dart`：日志页右上角菜单在"导出日志"后新增**清空日志**，清空后同时重置选中项与过滤条件（各平台/等级过滤不会残留旧状态）。
-- `lib/providers/app.dart` → `Logs.clear()`、`lib/common/fixed.dart` → `FixedList.cleared()`：清空列表并递增 revision，让日志列表、节流刷新等监听方都能收到变化（原 `clear()` 只清空底层列表，不通知监听者）。
-- `arb/intl_*.arb` 与 `lib/l10n/l10n*.dart`：新增 `clearLogs` 文案，覆盖 en / zh / es / fr / ja / ko / ru 七种语言（本机没有 Flutter 环境，生成文件为手工同步）。
-
-### 3. 回环地址 `10.7.0.1`（等价 Loon / Surge 的 `[IP Rewrite] 10.7.0.1 = reflect`）
+### 2. 回环地址 `10.7.0.1`（等价 Loon / Surge 的 `[IP Rewrite] 10.7.0.1 = reflect`）
 
 作用：让设备里的 App 访问固定地址 **`10.7.0.1`** 时，像 Loon 的 `include-tun = 10.7.0.1/32` + `[IP Rewrite] 10.7.0.1 = reflect` 那样，由 VPN 把数据包**交换源/目的 IP 后回注本机协议栈**（端口与载荷不变），从而通过 VPN 访问手机本机监听的服务（如 SideStore 刷应用）。
 
@@ -38,14 +32,14 @@
 | `lib/core/ios/tunnel_options.dart`、`lib/providers/ios_tunnel.dart`、`lib/views/config/ios_reflect.dart`、`lib/common/ios_localizations.dart`、`lib/views/config/general.dart` | 隧道选项 JSON 增加 `reflect`；新增 `iosReflectProvider` 与设置页开关 `IosReflectItem`（七种语言文案）；`lib/manager/ios_tunnel_manager.dart` 预读该开关并在选项变化时按现有机制提示重启 VPN |
 | `concord/crates/tun/tests/loopback.rs` | 新增单测 `a_packet_to_the_reflector_address_is_turned_round`：校验发往 `10.7.0.1` 的 UDP 包被交换地址反射（校验和仍有效、端口和载荷不变、不交给流处理），以及本机回包同样被反射 |
 
-### 4. 构建与仓库结构
+### 3. 构建与仓库结构
 
 - 去掉 git submodule：`concord`（Rust 内核）与 `plugins/prism_ui` 直接作为普通目录入库，Actions 检出时不再需要 `submodules: true`。
 - `.github/workflows/ios.yaml`：`runs-on` 固定为 `macos-latest`；去掉 `concurrency` 分组以便允许并行触发多次构建；自动选取 runner 上最新的 Xcode；版本号仍从 `build.yaml` 的 `env` 读取（Flutter `3.50.3`、Go `1.27.3`）。
 - `.github/workflows/build.yaml`：改为仅 `workflow_dispatch` 手动触发，只保留版本 pin 供 `ios.yaml` 读取。
 - 移除原仓库里与本分支无关的自动工作流（pages 发布、issue 门禁等），只保留 `ios.yaml` 与 `build.yaml`。
 
-### 5. 文档
+### 4. 文档
 
 - 根目录 `README.md` 改为本文件，用来记录相对原版仓库的修改。
 - 删除原仓库的 `.github/README.md`、`.github/README_en.md` 与 `README_zh_CN.md`：GitHub 仓库首页优先展示 `.github/README.md`，不删的话根目录 README 改了也看不到。

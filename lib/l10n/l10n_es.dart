@@ -1532,9 +1532,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get exportLogs => 'Exportar registros';
 
   @override
-  String get clearLogs => 'Borrar registros';
-
-  @override
   String get exportSuccess => 'Exportación completada';
 
   @override
