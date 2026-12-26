@@ -190,14 +190,18 @@ final class CorePlugin {
             let state = Attempt(connection)
             attempt = state
             let started = Date()
+            let running: Bool
             do {
                 try connection.startVPNTunnel()
+                running = true
             } catch {
+                running = false
                 attempt = nil
                 failure = error
                 Shared.note("app: start attempt \(tries) refused, error \(error.localizedDescription)")
                 await Self.settleStop(connection, quiet: 3)
-            } else {
+            }
+            if running {
                 let outcome = await awaitStart(state, started)
                 attempt = nil
                 switch outcome {
