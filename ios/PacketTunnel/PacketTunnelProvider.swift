@@ -55,9 +55,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
             reply = await currentSession()
         case Shared.messageMemory:
             reply = [
-                "footprint": flc_footprint(),
-                "peak": peak.withLock { $0 },
-                "available": os_proc_available_memory(),
+                "footprint": Int(clamping: flc_footprint()),
+                "peak": Int(clamping: peak.withLock { $0 }),
+                "available": Int(clamping: os_proc_available_memory()),
             ]
         default:
             return nil
@@ -343,10 +343,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now(), repeating: .milliseconds(500), leeway: .milliseconds(100))
         let memoryLog = MemoryLog()
+        let lastWrite = OSAllocatedUnfairLock(initialState: 0.0)
         timer.setEventHandler { [peak] in
             let now = flc_footprint()
-            peak.withLock { $0 = max($0, now) }
+            let highest = peak.withLock { value -> UInt64 in
+                value = max(value, now)
+                return value
+            }
             memoryLog.sample(now)
+            let seconds = Date().timeIntervalSinceReferenceDate
+            var due = false
+            lastWrite.withLock { last in
+                if seconds - last >= 0.9 {
+                    last = seconds
+                    due = true
+                }
+            }
+            if due {
+                Shared.writeMemory([
+                    "footprint": Int(clamping: now),
+                    "peak": Int(clamping: highest),
+                    "available": Int(clamping: os_proc_available_memory()),
+                ])
+            }
         }
         timer.resume()
         sampler = timer

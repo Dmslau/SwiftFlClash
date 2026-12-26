@@ -42,6 +42,22 @@ enum Shared {
         try? FileManager.default.removeItem(at: home.appendingPathComponent("session.json"))
     }
 
+    /// The tunnel's memory as last sampled, in case a provider message goes unanswered.
+    static func savedMemory() -> [String: Any]? {
+        guard let home = try? home(),
+            let data = try? Data(contentsOf: home.appendingPathComponent("memory.json")),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            json["footprint"] is NSNumber
+        else { return nil }
+        return json
+    }
+
+    static func writeMemory(_ memory: [String: Int]) {
+        guard JSONSerialization.isValidJSONObject(memory), let home = try? home(),
+            let data = try? JSONSerialization.data(withJSONObject: memory) else { return }
+        try? data.write(to: home.appendingPathComponent("memory.json"), options: .atomic)
+    }
+
     private static func container() throws -> URL {
         let group = Bundle.main.object(forInfoDictionaryKey: "AppGroup") as? String ?? ""
         var candidates = [group]

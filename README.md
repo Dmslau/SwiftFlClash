@@ -17,7 +17,15 @@
 | `ios/Host/CorePlugin.swift` → `loaded()` | 设备上存在多个 VPN 配置时，可能选中不是本 App 的 `.tunnel` 扩展的管理器 | 优先选取 `providerBundleIdentifier == <本 App bundle id>.tunnel` 的 `NETunnelProviderManager` |
 | `ios/Host/CorePlugin.swift` → `start()` / `awaitStart()` / `report()` | 首次启动 VPN 偶发立刻失败（系统报 `VPN会话失败，因为发生了内部错误。`，状态 `connecting → disconnected` 在一次 0.1 秒轮询内就完成了），原逻辑因没看到 `connecting` 而一直等到 60 秒超时才重试，期间界面显示“运行中”但系统 VPN 其实没连上 | ① 最多 3 次尝试，**早失败立即重试**（等约 0.5 秒）：`report()` 状态通知记录本次尝试是否进过 `connecting`、是否回落 `disconnected` 及错误，轮询同时参考该记录，即使状态跳变快于轮询间隔也能立刻发现；`startVPNTunnel()` 同步抛错同样重试；启动后 5 秒仍停在 `disconnected` 也按失败处理；② 配置与上次完全一致时**跳过 `saveToPreferences()`/`loadFromPreferences()`**，启动前留 0.5 秒；③ 每次尝试最多等 60 秒，超时先停掉再重试 |
 
-### 2. 回环地址 `10.7.0.1`（等价 Loon / Surge 的 `[IP Rewrite] 10.7.0.1 = reflect`）
+### 2. iOS 内存信息在开启 VPN 后显示 `--` 的修复
+
+开启 VPN 后内核跑在 PacketTunnel 扩展里，内存信息需要经 `sendProviderMessage("memory")` 向扩展取 `flc_footprint()` / 峰值 / 可用内存；原实现拿到空回复后直接抛 `the tunnel did not answer`，卡片和详情页停在 `--`（日志里每秒钟一条 `updateMemory error: the tunnel did not answer`）。
+
+- `ios/PacketTunnel/PacketTunnelProvider.swift`：内存应答改为普通整数编码（`Int(clamping:)`）；采样定时器每约 1 秒把 `footprint` / `peak` / `available` 写入 App Group 的 `home/memory.json`。
+- `ios/Shared/Shared.swift`：新增 `savedMemory()` / `writeMemory(_:)`。
+- `ios/Host/CorePlugin.swift` → `ask()`：`memory` 与 `session` 一样在 `sendProviderMessage` 无回复（或抛错）时回退读取 App Group 文件，因此即使扩展消息通道不回答也能显示内存。
+
+### 3. 回环地址 `10.7.0.1`（等价 Loon / Surge 的 `[IP Rewrite] 10.7.0.1 = reflect`）
 
 作用：让设备里的 App 访问固定地址 **`10.7.0.1`** 时，像 Loon 的 `include-tun = 10.7.0.1/32` + `[IP Rewrite] 10.7.0.1 = reflect` 那样，由 VPN 把数据包**交换源/目的 IP 后回注本机协议栈**（端口与载荷不变），从而通过 VPN 访问手机本机监听的服务（如 SideStore 刷应用）。
 
@@ -32,14 +40,14 @@
 | `lib/core/ios/tunnel_options.dart`、`lib/providers/ios_tunnel.dart`、`lib/views/config/ios_reflect.dart`、`lib/common/ios_localizations.dart`、`lib/views/config/general.dart` | 隧道选项 JSON 增加 `reflect`；新增 `iosReflectProvider` 与设置页开关 `IosReflectItem`（七种语言文案）；`lib/manager/ios_tunnel_manager.dart` 预读该开关并在选项变化时按现有机制提示重启 VPN |
 | `concord/crates/tun/tests/loopback.rs` | 新增单测 `a_packet_to_the_reflector_address_is_turned_round`：校验发往 `10.7.0.1` 的 UDP 包被交换地址反射（校验和仍有效、端口和载荷不变、不交给流处理），以及本机回包同样被反射 |
 
-### 3. 构建与仓库结构
+### 4. 构建与仓库结构
 
 - 去掉 git submodule：`concord`（Rust 内核）与 `plugins/prism_ui` 直接作为普通目录入库，Actions 检出时不再需要 `submodules: true`。
 - `.github/workflows/ios.yaml`：`runs-on` 固定为 `macos-latest`；去掉 `concurrency` 分组以便允许并行触发多次构建；自动选取 runner 上最新的 Xcode；版本号仍从 `build.yaml` 的 `env` 读取（Flutter `3.50.3`、Go `1.27.3`）。
 - `.github/workflows/build.yaml`：改为仅 `workflow_dispatch` 手动触发，只保留版本 pin 供 `ios.yaml` 读取。
 - 移除原仓库里与本分支无关的自动工作流（pages 发布、issue 门禁等），只保留 `ios.yaml` 与 `build.yaml`。
 
-### 4. 文档
+### 5. 文档
 
 - 根目录 `README.md` 改为本文件，用来记录相对原版仓库的修改。
 - 删除原仓库的 `.github/README.md`、`.github/README_en.md` 与 `README_zh_CN.md`：GitHub 仓库首页优先展示 `.github/README.md`，不删的话根目录 README 改了也看不到。

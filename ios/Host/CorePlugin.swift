@@ -279,19 +279,34 @@ final class CorePlugin {
 
     private func ask(_ message: String) async throws -> Any? {
         guard let session = try await loaded()?.connection as? NETunnelProviderSession else {
+            if let saved = Self.saved(message) { return saved }
             throw CoreError("no tunnel is configured")
         }
-        let reply: Data? = try await withCheckedThrowingContinuation { continuation in
-            do {
-                try session.sendProviderMessage(Data(message.utf8)) { continuation.resume(returning: $0) }
-            } catch { continuation.resume(throwing: error) }
+        var reply: Data?
+        do {
+            reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data?, Error>) in
+                do {
+                    try session.sendProviderMessage(Data(message.utf8)) { continuation.resume(returning: $0) }
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        } catch {
+            if let saved = Self.saved(message) { return saved }
+            throw error
         }
         if let reply { return try JSONSerialization.jsonObject(with: reply) }
-        // The tunnel leaves its session in the App Group, so a dropped message does not keep the VPN down.
-        if message == Shared.messageSession, let saved = Shared.savedSession() {
-            return saved
-        }
+        // The tunnel leaves its session and memory in the App Group, so a dropped message does not keep them down.
+        if let saved = Self.saved(message) { return saved }
         throw CoreError(Self.unanswered())
+    }
+
+    private static func saved(_ message: String) -> [String: Any]? {
+        switch message {
+        case Shared.messageSession: return Shared.savedSession()
+        case Shared.messageMemory: return Shared.savedMemory()
+        default: return nil
+        }
     }
 
     private static func unanswered() -> String {
