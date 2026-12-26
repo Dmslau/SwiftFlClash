@@ -2,6 +2,8 @@
 
 本仓库是 [Arispex/FlClash](https://github.com/Arispex/FlClash)（`ios` 分支，即 SwiftFlClash 0.9.7）的个人副本，用于**自行修改并在 GitHub Actions 上编出 unsigned IPA，再由自己的证书重签安装**。
 
+**当前上游基线**：[Arispex/FlClash](https://github.com/Arispex/FlClash) `ios` 分支提交 `91b787b92d0dbe3653a14d5f39e6a50a4b58ff4f`（2026-12-26，`perf(ios): lower the tunnel's memory in bursts and with large modules`）。本 fork 最初的快照来自上游 `059ff8e4`，现已将上游 `91b787b9` 合并为第二父提交，`git merge-base main upstream/ios` 即当前基线；后续可直接 `git fetch upstream ios && git merge upstream/ios` 继续同步。
+
 与原版相比，这里主要做了两类事：**修好"用第三方证书重签后 VPN 开不起来 / 偶发启动超时"的问题**，以及**新增可开关的 `10.7.0.1` 回环（reflect）功能**。App 的界面、内核、bundle id、entitlement、签名配置均未改动，产物仍是未签名 IPA（`*-unsigned.ipa`），需要自行重签。
 
 ---
@@ -57,14 +59,21 @@
 ## 构建
 
 1. 推送到 `main`（`ios.yaml` 监听所有分支的 push，但 `paths-ignore: '**.md'`，只改 Markdown 不会触发构建），或在 Actions 页面手动 **Run workflow** 触发 `ios`。
-2. 产物为 Actions artifact：`SwiftFlClash-ios-unsigned-<commit sha>`，内含 `SwiftFlClash-0.9.7-ios-arm64-unsigned.ipa`。一次完整构建约 20–25 分钟（需编译 Rust 内核）。
+2. 产物为 Actions artifact：`SwiftFlClash-ios-unsigned-<commit sha>`，内含 `SwiftFlClash-0.9.7-ios-arm64-unsigned.ipa`；另有一个 `SwiftFlClash-ios-symbols-<commit sha>`，内含 Dart 符号表 `SwiftFlClash-0.9.7-ios-arm64-unsigned.symbols`（可用 `flutter symbolize -d <file> -i <trace>` 还原崩溃堆栈）。一次完整构建约 20–25 分钟（需编译 Rust 内核）。
 3. 构建完成后用你自己的描述文件/证书重签（步骤见 [.github/ios_signing.md](.github/ios_signing.md)）。
 
 > 提示：GitHub 公开仓库的 `macos-latest` runner 在高峰时会排队。排队超过 30 秒可以取消本次 run 再重新 `workflow_dispatch`，直到状态进入 `in_progress`。
 
-## 与原版的关系
+## 上游基线与同步
 
-- 原版仓库：<https://github.com/Arispex/FlClash>（`ios` 分支）
-- 上游桌面/安卓版：<https://github.com/concord-net/FlClash>
-- 同步上游时，以原版 `ios` 分支为基准，把本文件列出的修改重新应用一遍即可（主要集中在上面列出的几个文件，冲突面很小）。
+- 原版仓库：<https://github.com/Arispex/FlClash>（`ios` 分支，即 SwiftFlClash 0.9.7）；上游桌面/安卓版：<https://github.com/concord-net/FlClash>
+- **当前上游基线**：`91b787b92d0dbe3653a14d5f39e6a50a4b58ff4f`（2026-12-26，`perf(ios): lower the tunnel's memory in bursts and with large modules`）。本仓库最初的快照基于上游 `059ff8e4`，之后上游新增的 4 个提交（`6d5ce6dc` tab bar、`33998ff2` 体积缩减、`a1294534` 剥离 Tailscale / 合并重复函数、`91b787b9` 内存峰值缓解）已通过 merge commit 合入，同时保留了本文件列出的全部 fork 改动。
+- **后续同步步骤**：
+  ```bash
+  git fetch upstream ios
+  git merge upstream/ios
+  ```
+  `git merge-base main upstream/ios` 即为当前基线提交，可直接用 `git log <基线>..upstream/ios` 查看待同步的上游提交。同步后把本节的基线 commit 更新为新的 `upstream/ios` 即可（同时更新 `.agents/ios-fork.md` 中的记录）。
+- **合并冲突面**：通常只有 `.agents/ios-fork.md`、`.github/workflows/ios.yaml`、`ios/Host/CorePlugin.swift`、`ios/PacketTunnel/PacketTunnelProvider.swift`、`ios/Shared/Concord.h`、`lib/core/ios/tunnel.dart`；其余 fork 改动都在独立文件里。
+- **子模块已 vendored**：上游的 `concord`（commit `75f4014f`）和 `plugins/prism_ui`（commit `c661c804`）直接提交在本仓库中，无需 `--recursive` 拉子模块。`concord/` 内另有本 fork 的 reflect（`10.7.0.1` 回环）改动；上游新增的 `ios/Core/patches/*.patch` 会在构建时应用到 `concord/` 副本，合并后建议执行 `python3 tool/ios_core_manifest.py <临时目录>` 确认所有 patch 仍可干净应用。
 - 本仓库仅用于自行构建与测试，未签署任何证书，也不包含任何授权/破解内容。

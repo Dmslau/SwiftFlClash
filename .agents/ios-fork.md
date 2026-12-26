@@ -522,3 +522,19 @@ for the Android tile and carries its own strings, in the app's languages.
 - Links that import a profile and rules by network are not wired up on iOS.
 - The iPad layout has never been run.
 - The app and the extension each carry a copy of the Core. That is about half the app's size and has been accepted.
+
+## This Copy (Dmslau/SwiftFlClash)
+
+- **Upstream base**: `Arispex/FlClash` `ios` branch commit `91b787b92d0dbe3653a14d5f39e6a50a4b58ff4f`
+  (2026-12-26, `perf(ios): lower the tunnel's memory in bursts and with large modules`). The fork's history started as
+  a snapshot of `059ff8e4`; this copy merged `91b787b9` as its second parent, so `git merge-base main upstream/ios`
+  is the current base. After syncing, update the base commit in `README.md` and here.
+- **Vendored submodules**: `concord/` (`75f4014f`) and `plugins/prism_ui/` (`c661c804`) are checked in instead of
+  submodules. `concord/` carries the fork's reflect additions (`10.7.0.1` loopback, `tun.start` `reflect`); upstream's
+  `ios/Core/patches/*.patch` are applied to a copy of `concord/` at build time. After merging upstream, verify all
+  patches still apply with `python3 tool/ios_core_manifest.py <dir>`.
+- **Fork changes kept on top**: tunnel start retry/handshake fixes (`ios/Host/CorePlugin.swift`,
+  `ios/PacketTunnel/PacketTunnelProvider.swift`), `10.7.0.1` reflect switch (`lib/views/config/ios_reflect.dart`,
+  `CorePlugin` reflect/setReflect, Rust `concord` reflect), memory info fix (`home/memory.json` fallback,
+  `Shared.savedMemory()`), signed extension App Group discovery (`flc_entitlement_groups`), removed diagnostics,
+  unsigned IPA workflow on `macos-latest`, vendored submodules, and no `.github/README.md` shadowing the root README.

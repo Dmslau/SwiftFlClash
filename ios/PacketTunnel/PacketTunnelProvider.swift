@@ -342,7 +342,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private func startSampler() {
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now(), repeating: .milliseconds(500), leeway: .milliseconds(100))
-        let memoryLog = MemoryLog()
+        let (memoryLog, heapRelief) = (MemoryLog(), HeapRelief())
         let lastWrite = OSAllocatedUnfairLock(initialState: 0.0)
         timer.setEventHandler { [peak] in
             let now = flc_footprint()
@@ -351,6 +351,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
                 return value
             }
             memoryLog.sample(now)
+            heapRelief.sample(now)
             let seconds = Date().timeIntervalSinceReferenceDate
             var due = false
             lastWrite.withLock { last in
