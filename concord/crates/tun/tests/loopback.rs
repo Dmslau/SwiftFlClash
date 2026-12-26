@@ -647,6 +647,45 @@ async fn udp_round_trip(client: &str, server: &str, batched: bool) {
 }
 
 #[tokio::test]
+async fn a_packet_to_the_reflector_address_is_turned_round() {
+    let options = StackOptions {
+        reflect: Some("10.7.0.1".parse().unwrap()),
+        ..StackOptions::new(concord_common::Tasks::current(
+            Default::default(),
+            Default::default(),
+        ))
+    };
+    let mut h = start(options);
+    let client = "198.18.0.1:5000".parse::<SocketAddr>().unwrap();
+    let target = "10.7.0.1:8080".parse::<SocketAddr>().unwrap();
+    h.net.inject(&udp_packet(client, target, b"ping"));
+    let raw = timeout(Duration::from_secs(2), h.net.take_vec())
+        .await
+        .expect("the packet came back");
+    let udp = parse_udp(&raw).expect("the turned packet keeps its checksums");
+    // Addresses swap, ports and payload stay.
+    assert_eq!(
+        (udp.src, udp.dst),
+        ("10.7.0.1:5000".parse().unwrap(), "198.18.0.1:8080".parse().unwrap())
+    );
+    assert_eq!(udp.payload, b"ping");
+    // Nothing was handed to the flows, and the answer from the local stack turns round too.
+    assert!(timeout(Duration::from_millis(100), h.udp.recv()).await.is_err());
+    let local = "198.18.0.1:8080".parse::<SocketAddr>().unwrap();
+    h.net.inject(&udp_packet(local, "10.7.0.1:5000".parse().unwrap(), b"pong"));
+    let raw = timeout(Duration::from_secs(2), h.net.take_vec())
+        .await
+        .expect("the answer came back");
+    let udp = parse_udp(&raw).expect("the answer keeps its checksums");
+    assert_eq!(
+        (udp.src, udp.dst),
+        ("10.7.0.1:8080".parse().unwrap(), "198.18.0.1:5000".parse().unwrap())
+    );
+    assert_eq!(udp.payload, b"pong");
+    h.shutdown().await;
+}
+
+#[tokio::test]
 async fn udp_echo_over_ipv4() {
     udp_round_trip("10.0.0.2:5000", "8.8.4.4:9999", false).await;
 }

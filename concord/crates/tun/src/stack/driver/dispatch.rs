@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -77,6 +77,11 @@ fn is_echo_request(view: &IpView<'_>) -> bool {
 
 impl<D: Device> Driver<D> {
     pub(super) fn handle_packet<'a>(&mut self, packet: &'a [u8], gather: &mut Gather<'a>) {
+        if let Some(address) = self.options.reflect
+            && reflect(&self.pool, address, packet)
+        {
+            return;
+        }
         let parsed = match parse_packet(packet) {
             Ok(parsed) => parsed,
             Err(reason) => return self.pool.stats.count_drop(reason),
@@ -261,4 +266,68 @@ impl<D: Device> Driver<D> {
             );
         }
     }
+}
+
+/// Loon's `[IP Rewrite] 10.7.0.1 = reflect`: a packet addressed to `address` is turned round —
+/// source and destination swapped — and written back to the device, so the local stack and the
+/// services listening on it get it, and their answers are turned round the same way. Ports,
+/// payload and the rest of the packet stay as they are; the transport checksum still holds
+/// because a pseudo-header sums both ends the same either way. `true` means the packet was
+/// `address`'s and is not for the stack.
+fn reflect(pool: &TxPool, address: Ipv4Addr, packet: &[u8]) -> bool {
+    let Some(header) = packet.get(..20) else {
+        return false;
+    };
+    if header[0] >> 4 != 4 {
+        return false;
+    }
+    let header_len = usize::from(header[0] & 0x0f) * 4;
+    let dst = Ipv4Addr::new(header[16], header[17], header[18], header[19]);
+    if dst != address || header_len < 20 || packet.len() < header_len {
+        return false;
+    }
+    let total = usize::from(u16::from_be_bytes([header[2], header[3]]));
+    let len = if total == 0 {
+        packet.len()
+    } else {
+        total.clamp(header_len, packet.len())
+    };
+    let Some(mut slot) = pool.take_free() else {
+        return true;
+    };
+    slot.grow(len);
+    if slot.buf.len() < len {
+        pool.release(slot);
+        return true;
+    }
+    slot.buf[..len].copy_from_slice(&packet[..len]);
+    let src = [
+        slot.buf[12],
+        slot.buf[13],
+        slot.buf[14],
+        slot.buf[15],
+    ];
+    let moved = [
+        slot.buf[16],
+        slot.buf[17],
+        slot.buf[18],
+        slot.buf[19],
+    ];
+    slot.buf[12..16].copy_from_slice(&moved);
+    slot.buf[16..20].copy_from_slice(&src);
+    slot.buf[10] = 0;
+    slot.buf[11] = 0;
+    let mut sum = 0u32;
+    for word in slot.buf[..header_len].chunks_exact(2) {
+        sum += u32::from(u16::from_be_bytes([word[0], word[1]]));
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    let checksum = !(sum as u16);
+    slot.buf[10..12].copy_from_slice(&checksum.to_be_bytes());
+    slot.len = len;
+    slot.segment = 0;
+    pool.push_filled(slot);
+    true
 }

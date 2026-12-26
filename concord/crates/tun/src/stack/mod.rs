@@ -141,6 +141,8 @@ pub struct StackOptions {
     pub broadcast: Option<IpAddr>,
     pub udp_timeout: Duration,
     pub disable_icmp_forwarding: bool,
+    /// IPv4 address whose packets are sent back with source and destination swapped.
+    pub reflect: Option<std::net::Ipv4Addr>,
     pub congestion: Congestion,
     pub dns: Option<Arc<DnsConfig>>,
     pub stats: Arc<StackStats>,
@@ -156,6 +158,7 @@ impl StackOptions {
             broadcast: None,
             udp_timeout: crate::options::UDP_TIMEOUT,
             disable_icmp_forwarding: false,
+            reflect: None,
             congestion: Congestion::Cubic,
             dns: None,
             stats: Arc::default(),

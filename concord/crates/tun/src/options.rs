@@ -161,6 +161,8 @@ pub struct TunOptions {
     pub dns_hijack: Vec<String>,
     pub udp_timeout: Duration,
     pub disable_icmp_forwarding: bool,
+    /// IPv4 address turned round to the local stack (Loon's `[IP Rewrite] … = reflect`), if any.
+    pub reflect: Option<std::net::Ipv4Addr>,
     pub inbound_name: String,
     /// Only the routes a generation added are removed from this table. With `auto_route` the
     /// rule priorities from `iproute2_rule_index` to 10 above it belong to one running Concord TUN
@@ -215,6 +217,7 @@ impl Default for TunOptions {
             dns_hijack: Vec::new(),
             udp_timeout: UDP_TIMEOUT,
             disable_icmp_forwarding: false,
+            reflect: None,
             inbound_name: "DEFAULT-TUN".to_owned(),
             iproute2_table_index: 2022,
             iproute2_rule_index: 9000,

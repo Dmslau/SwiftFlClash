@@ -212,6 +212,13 @@ pub(crate) fn vpn_options(
         device: Some(concord_common::PRODUCT_NAME.to_owned()),
         mtu: tun.mtu.filter(|mtu| *mtu != 0).unwrap_or(DEFAULT_MTU),
         auto_route: false,
+        // Apps on the phone reach services on the phone itself through 10.7.0.1 (SideStore and
+        // the like): Loon's `[IP Rewrite] 10.7.0.1 = reflect`, done on the device that hosts it.
+        reflect: if cfg!(target_os = "ios") {
+            Some(std::net::Ipv4Addr::new(10, 7, 0, 1))
+        } else {
+            None
+        },
         ..TunOptions::default()
     };
     for address in tun.address.iter().map(|address| address.trim()) {

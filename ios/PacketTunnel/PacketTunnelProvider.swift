@@ -241,8 +241,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         settings.mtu = NSNumber(value: options.mtu)
         let v4 = NEIPv4Settings(addresses: ["198.18.0.1"], subnetMasks: ["255.255.255.252"])
         // The tunnel's own subnet stays in it, whatever the options leave out: its resolver is there.
-        v4.includedRoutes = Self.v4Routes(options.includedRoutes + ["198.18.0.0/30"])
-        v4.excludedRoutes = Self.v4Routes(options.excludedRoutes)
+        // 10.7.0.1 is turned round to the local stack by the Core, so it has to reach the tunnel too.
+        v4.includedRoutes = Self.v4Routes(options.includedRoutes + ["198.18.0.0/30", Self.reflectRoute])
+        v4.excludedRoutes = Self.v4Routes(Self.withoutReflect(options.excludedRoutes))
         settings.ipv4Settings = v4
         if ipv6 {
             let v6 = NEIPv6Settings(addresses: ["fdfe:dcba:9876::1"], networkPrefixLengths: [126])
@@ -254,6 +255,61 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
         dns.matchDomains = [""]
         settings.dnsSettings = dns
         return settings
+    }
+
+    /// Loon's `[IP Rewrite] 10.7.0.1 = reflect`, which the Core does for this address.
+    private static let reflectRoute = "10.7.0.1/32"
+    private static let reflectValue: UInt64 = 0x0A07_0001
+
+    /// [cidrs] with the reflect address cut out, so a private-range bypass does not keep it from
+    /// the tunnel; a block that does not hold it is kept as it is.
+    private static func withoutReflect(_ cidrs: [String]) -> [String] {
+        var result: [String] = []
+        for cidr in cidrs {
+            guard let (address, prefix) = split([cidr], ipv6: false).first,
+                let base = ipv4Value(address), (0...32).contains(prefix)
+            else {
+                result.append(cidr)
+                continue
+            }
+            let first = UInt64(base)
+            let last = first + (UInt64(1) << UInt64(32 - prefix)) - 1
+            guard first <= reflectValue, reflectValue <= last else {
+                result.append(cidr)
+                continue
+            }
+            result += rangeCidrs(from: first, to: reflectValue - 1)
+            result += rangeCidrs(from: reflectValue + 1, to: last)
+        }
+        return result
+    }
+
+    private static func ipv4Value(_ address: String) -> UInt32? {
+        let parts = address.split(separator: ".").compactMap { UInt32($0) }
+        guard parts.count == 4, parts.allSatisfy({ $0 <= 255 }) else { return nil }
+        return parts.reduce(UInt32(0)) { ($0 << 8) | $1 }
+    }
+
+    /// The CIDRs that cover `first...last` (inclusive, in one address space).
+    private static func rangeCidrs(from first: UInt64, to last: UInt64) -> [String] {
+        guard first <= last else { return [] }
+        var result: [String] = []
+        var start = first
+        while start <= last {
+            var prefix = 32
+            while prefix > 0 {
+                let span = UInt64(1) << UInt64(32 - (prefix - 1))
+                if start % span == 0 && start + span - 1 <= last {
+                    prefix -= 1
+                } else {
+                    break
+                }
+            }
+            let value = UInt32(start)
+            result.append("\(value >> 24).\((value >> 16) & 255).\((value >> 8) & 255).\(value & 255)/\(prefix)")
+            start += UInt64(1) << UInt64(32 - prefix)
+        }
+        return result
     }
 
     private static func v4Routes(_ cidrs: [String]) -> [NEIPv4Route] {
