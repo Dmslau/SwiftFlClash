@@ -166,21 +166,18 @@ final class CorePlugin {
         guard let session = try await loaded()?.connection as? NETunnelProviderSession else {
             throw CoreError("no tunnel is configured")
         }
-        let (reply, failure): (Data?, Error?) = try await withCheckedThrowingContinuation { continuation in
+        let reply: Data? = try await withCheckedThrowingContinuation { continuation in
             do {
-                try session.sendProviderMessage(Data(message.utf8)) { data, error in
-                    continuation.resume(returning: (data, error))
-                }
+                try session.sendProviderMessage(Data(message.utf8)) { continuation.resume(returning: $0) }
             } catch { continuation.resume(throwing: error) }
         }
-        guard let reply else { throw CoreError(Self.unanswered(failure)) }
+        guard let reply else { throw CoreError(Self.unanswered()) }
         return try JSONSerialization.jsonObject(with: reply)
     }
 
     /// The tunnel's own account of why it stopped, when it left one.
-    private static func unanswered(_ failure: Error?) -> String {
+    private static func unanswered() -> String {
         var reason = "the tunnel did not answer"
-        if let failure { reason += ": \(failure.localizedDescription)" }
         if let note = Shared.diagnostic() {
             let lines = note.split(separator: "\n").suffix(6).map { line -> String in
                 let parts = line.split(separator: " ", maxSplits: 1)
