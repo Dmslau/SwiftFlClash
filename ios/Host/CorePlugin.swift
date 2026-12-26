@@ -36,6 +36,7 @@ final class CorePlugin {
             guard let certificate = arguments as? FlutterStandardTypedData else { throw CoreError("no certificate") }
             try await installer.open(certificate.data)
         case "status": return Self.name(try await loaded()?.connection.status ?? .invalid)
+        case "diagnostic": return Shared.diagnostic() ?? ""
         case "start": try await start(options: arguments as? String)
         case "stop": try await stop()
         case "alwaysOn": return OnDemand.isWanted
@@ -176,11 +177,14 @@ final class CorePlugin {
         case timedOut
     }
 
+    /// Waits for the connection to settle. The deadline is "no news" rather than a fixed span: while the tunnel
+    /// is still writing its stages it is booting, and a cold boot can take longer than a minute.
     private func awaitStart(_ manager: NETunnelProviderManager) async -> TunnelStart {
         var began = false
         var last: NEVPNStatus = .invalid
-        let deadline = Date().addingTimeInterval(Self.startTimeout)
-        while Date() < deadline {
+        var seen = Shared.diagnostic() ?? ""
+        var lastNews = Date()
+        while Date() < lastNews.addingTimeInterval(Self.startTimeout) {
             try? await Task.sleep(nanoseconds: 100_000_000)
             let status = manager.connection.status
             if status != last {
@@ -192,6 +196,11 @@ final class CorePlugin {
             case .connecting: began = true
             case .disconnected where began: return .stopped(await Self.lastError(manager.connection))
             default: break
+            }
+            let now = Shared.diagnostic() ?? ""
+            if now != seen {
+                seen = now
+                lastNews = Date()
             }
         }
         return .timedOut

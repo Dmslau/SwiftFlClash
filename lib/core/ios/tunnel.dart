@@ -89,6 +89,9 @@ class IosTunnel {
 
   Future<void> stop() => _call('stop');
 
+  /// The tunnel's own account of the last start, left in the App Group.
+  Future<String> diagnostic() => _call('diagnostic');
+
   /// Whether the system starts a tunnel again that ended by itself.
   Future<bool> alwaysOn() => _call('alwaysOn');
 

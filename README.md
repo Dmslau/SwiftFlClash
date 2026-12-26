@@ -15,12 +15,13 @@
 | `ios/PacketTunnel/PacketTunnelProvider.swift` → `listen()` | 回复 `session` 时把可空的 `digest` / `options`（`String?`）塞进 `[String: Any]`，`JSONSerialization.data(withJSONObject:)` 遇到包装过的 Optional 会直接抛出 Objective-C 异常（Swift 的 `try/catch` 接不住），扩展进程当场被杀，App 收到 `nil` 回复后判定"隧道没应答"并把刚建立的 VPN 停掉（日志表现：`vpn:true` → `vpn:false`，`the tunnel did not answer`） | 仅在非 `nil` 时写入 `digest` / `options`，序列化前用 `JSONSerialization.isValidJSONObject` 兜底 |
 | `ios/Host/CorePlugin.swift` → `ask()`、`ios/PacketTunnel/PacketTunnelProvider.swift` → `listen()` | `sendProviderMessage` 的回复偶发丢失时，App 无路可退 | 隧道握手成功后把 session 另存到 App Group 的 `session.json`；App 的 `ask("session")` 收到 `nil` 回复时回退读取该文件 |
 | `ios/Host/CorePlugin.swift` → `loaded()` | 设备上存在多个 VPN 配置时，可能选中不是本 App 的 `.tunnel` 扩展的管理器 | 优先选取 `providerBundleIdentifier == <本 App bundle id>.tunnel` 的 `NETunnelProviderManager` |
-| `ios/Host/CorePlugin.swift` → `start()` | 冷启动后**首次**自动连接偶发卡在 connecting，60 秒后超时（`the tunnel did not start in 60s`），随后自动重试即可成功 | 60 秒超时后先 `stopVPNTunnel()` 并等其回到 disconnected，再自动重试一次 `startVPNTunnel()`；两次都失败才报错 |
+| `ios/Host/CorePlugin.swift` → `start()` / `awaitStart()` | 冷启动后**首次**自动连接偶发卡在 connecting，60 秒固定超时（`the tunnel did not start in 60s`），随后自动重试即可成功 | 超时改为“**60 秒没有新进展**”而不是固定 60 秒：隧道还在往 `tunnel-diagnostic.txt` 写启动阶段（core opened → config applied → engine started → settings set → tun started → listening）就继续等，冷启动超过一分钟也能一次连上；确实无进展时才先 `stopVPNTunnel()` 等其断开再自动重试一次；两次都失败才报错 |
 
 ### 2. 隧道诊断信息
 
 - App 侧（`CorePlugin`）与隧道侧（`PacketTunnelProvider`）把关键步骤写入 App Group 容器下的 `tunnel-diagnostic.txt`：`app: starting / status / ask / reply / report`、`tunnel: handleAppMessage … / currentSession / engine.state / reply`、`boot: config applied / engine started / settings set / tun started / listening / tunnel up` 等。
 - 报错 `the tunnel did not answer`、`the tunnel did not start in 60s`、`the tunnel ended while starting` 会把上述诊断的最后若干行（上限 1500 字符）直接拼进错误文本，导出日志或日志页即可看到卡在哪一步。
+- 每次启动（无论成功还是重试后成功）都会把本次启动的时间线写进 App 日志：`[APP] tunnel start: app: status 2 | app: start attempt 1 timed out | app: retrying the start | tunnel: startTunnel | tunnel: boot: core opened | …`，不用再单独取 App Group 文件。
 - `ios/Shared/Shared.swift` / `System.c`：App Group 候选除了 `containerURL` 之外，补上从进程 entitlement（`SecTaskCopyValueForEntitlement`）读取到的 `application-groups`；`flc_utun_report` 记录 utun 描述符扫描情况；`listen()` 在路径被非 socket 文件占用时会重试。
 
 ### 3. 日志页新增"清空日志"
@@ -39,6 +40,7 @@
 ### 5. 文档
 
 - 根目录 `README.md` 改为本文件，用来记录相对原版仓库的修改。
+- 删除原仓库的 `.github/README.md`、`.github/README_en.md` 与 `README_zh_CN.md`：GitHub 仓库首页优先展示 `.github/README.md`，不删的话根目录 README 改了也看不到。
 
 ---
 

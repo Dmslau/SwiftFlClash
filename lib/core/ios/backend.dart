@@ -169,6 +169,7 @@ class IosCore extends CoreBackend {
       return null;
     }
     await _tunnel.start(options);
+    await _noteTunnelStart();
     try {
       return await _joinTunnel();
     } catch (_) {
@@ -176,6 +177,26 @@ class IosCore extends CoreBackend {
       rethrow;
     }
   });
+
+  /// Puts the tunnel's own start timeline into the app log, so a slow or retried start is visible there.
+  Future<void> _noteTunnelStart() async {
+    try {
+      final note = await _tunnel.diagnostic();
+      final lines = [
+        for (final line in note.split('\n'))
+          if (line.trim().isNotEmpty)
+            line.substring(line.indexOf(' ') + 1 < line.length ? line.indexOf(' ') + 1 : 0),
+      ];
+      if (lines.isEmpty) {
+        return;
+      }
+      var text = lines.join(' | ');
+      if (text.length > 1200) {
+        text = '…${text.substring(text.length - 1200)}';
+      }
+      commonPrint.log('tunnel start: $text', logLevel: LogLevel.info);
+    } catch (_) {}
+  }
 
   Future<CoreMove?> stopTunnel() => _run(() async {
     final wasOnTunnel = _frames.onTunnel;
