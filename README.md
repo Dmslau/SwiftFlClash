@@ -2,7 +2,7 @@
 
 本仓库是 [Arispex/FlClash](https://github.com/Arispex/FlClash)（`ios` 分支，即 SwiftFlClash 0.9.7）的个人副本，用于**自行修改并在 GitHub Actions 上编出 unsigned IPA，再由自己的证书重签安装**。
 
-**当前上游基线**：[Arispex/FlClash](https://github.com/Arispex/FlClash) `ios` 分支提交 `91b787b92d0dbe3653a14d5f39e6a50a4b58ff4f`（2026-12-26，`perf(ios): lower the tunnel's memory in bursts and with large modules`）。本 fork 最初的快照来自上游 `059ff8e4`，现已将上游 `91b787b9` 合并为第二父提交，`git merge-base main upstream/ios` 即当前基线；后续可直接 `git fetch upstream ios && git merge upstream/ios` 继续同步。
+**当前上游基线**：[Arispex/FlClash](https://github.com/Arispex/FlClash) `ios` 分支提交 `26ee20c7f4a259a3dc328eac56d2f57044e711c9`（2026-12-27，`fix(ios): let the launch screen follow light and dark mode`）。本 fork 最初的快照来自上游 `059ff8e4`，已依次将上游 `91b787b9`、`26ee20c7` 合并为第二父提交，`git merge-base main upstream/ios` 即当前基线；后续可直接 `git fetch upstream ios && git merge upstream/ios` 继续同步。
 
 与原版相比，这里主要做了两类事：**修好"用第三方证书重签后 VPN 开不起来 / 偶发启动超时"的问题**，以及**新增可开关的 `10.7.0.1` 回环（reflect）功能**。App 的界面、内核、bundle id、entitlement、签名配置均未改动，产物仍是未签名 IPA（`*-unsigned.ipa`），需要自行重签。
 
@@ -23,7 +23,7 @@
 
 开启 VPN 后内核跑在 PacketTunnel 扩展里，内存信息需要经 `sendProviderMessage("memory")` 向扩展取 `flc_footprint()` / 峰值 / 可用内存；原实现拿到空回复后直接抛 `the tunnel did not answer`，卡片和详情页停在 `--`（日志里每秒钟一条 `updateMemory error: the tunnel did not answer`）。
 
-- `ios/PacketTunnel/PacketTunnelProvider.swift`：内存应答改为普通整数编码（`Int(clamping:)`）；采样定时器每约 1 秒把 `footprint` / `peak` / `available` 写入 App Group 的 `home/memory.json`。
+- `ios/PacketTunnel/PacketTunnelProvider.swift`：内存应答改为普通整数编码（`Int(clamping:)`）；采样定时器把 `footprint` / `peak` / `available` 写入 App Group 的 `home/memory.json`（上游 `d8120355` 将采样间隔调整为 5 秒，首次立即采样）。
 - `ios/Shared/Shared.swift`：新增 `savedMemory()` / `writeMemory(_:)`。
 - `ios/Host/CorePlugin.swift` → `ask()`：`memory` 与 `session` 一样在 `sendProviderMessage` 无回复（或抛错）时回退读取 App Group 文件，因此即使扩展消息通道不回答也能显示内存。
 
@@ -67,7 +67,7 @@
 ## 上游基线与同步
 
 - 原版仓库：<https://github.com/Arispex/FlClash>（`ios` 分支，即 SwiftFlClash 0.9.7）；上游桌面/安卓版：<https://github.com/concord-net/FlClash>
-- **当前上游基线**：`91b787b92d0dbe3653a14d5f39e6a50a4b58ff4f`（2026-12-26，`perf(ios): lower the tunnel's memory in bursts and with large modules`）。本仓库最初的快照基于上游 `059ff8e4`，之后上游新增的 4 个提交（`6d5ce6dc` tab bar、`33998ff2` 体积缩减、`a1294534` 剥离 Tailscale / 合并重复函数、`91b787b9` 内存峰值缓解）已通过 merge commit 合入，同时保留了本文件列出的全部 fork 改动。
+- **当前上游基线**：`26ee20c7f4a259a3dc328eac56d2f57044e711c9`（2026-12-27，`fix(ios): let the launch screen follow light and dark mode`）。本仓库最初的快照基于上游 `059ff8e4`，此后上游新增的 7 个提交（含 `6d5ce6dc` tab bar、`33998ff2` 体积缩减、`a1294534` 剥离 Tailscale / 合并重复函数、`91b787b9` 内存峰值缓解、`d8120355` 空闲连接省电、`7de22bb7` 编辑器键盘主题、`26ee20c7` 启动页深色模式）已通过 merge commit 合入，同时保留了本文件列出的全部 fork 改动。
 - **后续同步步骤**：
   ```bash
   git fetch upstream ios
